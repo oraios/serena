@@ -363,6 +363,7 @@ class SerenaMCPFactory:
         trace_lsp_communication: bool | None = None,
         tool_timeout: float | None = None,
         project_activation_error: str | None = None,
+        headless: bool = False,
     ) -> FastMCP:
         """
         Create an MCP server with process-isolated SerenaAgent to prevent asyncio contamination.
@@ -380,9 +381,13 @@ class SerenaMCPFactory:
             This is useful for debugging language server issues.
         :param tool_timeout: Timeout in seconds for tool execution. If not specified, will take the value from the serena configuration.
         :param project_activation_error: an initial project activation error to report back to the client
+        :param headless: if True, apply the config's headless-mode overrides (disable the web dashboard and
+            GUI log window, and disable JetBrains IDE auto-launch)
         """
         try:
             config = SerenaConfig.from_config_file()
+            if headless:
+                config.with_headless_mode_overrides()
 
             # update configuration with the provided parameters
             if enable_web_dashboard is not None:
