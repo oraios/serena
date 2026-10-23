@@ -964,6 +964,39 @@ class SolidLanguageServer(ABC):
         """
         return True
 
+    def _supports_document_symbols(self) -> bool:
+        """
+        Whether the language server implements ``textDocument/documentSymbol``.
+
+        Override to return ``False`` when the underlying server does not implement the method, so that
+        a request the server would answer with an internal error is not sent.
+        """
+        return True
+
+    def _supports_references(self) -> bool:
+        """
+        Whether the language server implements ``textDocument/references``.
+
+        Override to return ``False`` when the underlying server does not implement the method, so that
+        a request the server would answer with an internal error is not sent.
+        """
+        return True
+
+    def _is_unimplemented_method_error(self, response: object) -> bool:
+        """
+        Whether a response signals that the requested method is not implemented by the language server.
+
+        The specification asks a server to answer an unimplemented method with ``MethodNotFound``,
+        but some servers answer with ``InternalError`` instead, for example when they advertise a
+        narrow subset of a capability. Both responses mean that no result exists, rather than that
+        the request failed.
+
+        :param response: the error response the language server sent for a request
+        :return: whether the method is unimplemented from the perspective of the caller
+        """
+        code = getattr(response, "code", None)
+        return code in (ErrorCodes.MethodNotFound, ErrorCodes.InternalError)
+
     def _get_published_diagnostics_wait_timeout(self, pull_diagnostics_failed: bool) -> float:
         """
         Gets the timeout for waiting on published diagnostics after a diagnostics request.
@@ -1883,8 +1916,29 @@ class SolidLanguageServer(ABC):
 
         :return: A list of locations where the symbol is referenced (excluding ignored directories)
         """
-        request = self.ReferencesLocationRequest(self, relative_file_path, line, column)
-        return request.execute()
+        if not self._supports_references():
+            log.debug(
+                "The language server '%s' does not implement textDocument/references; no references of the symbol at %s:%d:%d are available",
+                self.language_id,
+                relative_file_path,
+                line,
+                column,
+            )
+            return []
+        try:
+            request = self.ReferencesLocationRequest(self, relative_file_path, line, column)
+            return request.execute()
+        except SolidLSPException as e:
+            # an unimplemented method yields no references, whereas any other failure is a genuine request error
+            if self._is_unimplemented_method_error(e.cause):
+                log.debug(
+                    "The language server reported that textDocument/references is not implemented; no references are available for %s:%d:%d",
+                    relative_file_path,
+                    line,
+                    column,
+                )
+                return []
+            raise
 
     def retrieve_full_file_content(self, file_path: str) -> str:
         """
@@ -2053,8 +2107,17 @@ class SolidLanguageServer(ABC):
         """
         with self._open_file_context(relative_file_path, file_buffer=file_data):
             log.debug(f"Requesting document symbols for {relative_file_path} from the Language Server")
-            response = self.server.send.document_symbol({"textDocument": {"uri": self._resolve_file_uri(relative_file_path)}})
-            return response
+            try:
+                return self.server.send.document_symbol({"textDocument": {"uri": self._resolve_file_uri(relative_file_path)}})
+            except SolidLSPException as e:
+                # an unimplemented method yields no symbols, whereas any other failure is a genuine request error
+                if self._is_unimplemented_method_error(e.cause):
+                    log.debug(
+                        "The language server reported that textDocument/documentSymbol is not implemented; no symbols are available for %s",
+                        relative_file_path,
+                    )
+                    return None
+                raise
 
     def _normalize_symbol_name(self, symbol: RawDocumentSymbol, relative_file_path: str) -> str:
         """
@@ -2097,6 +2160,12 @@ class SolidLanguageServer(ABC):
             document_symbols = self._document_symbols_cache.get_value(relative_file_path, content_hash)
             if document_symbols is not None:
                 return document_symbols
+
+            if not self._supports_document_symbols():
+                log.debug(
+                    "The language server '%s' does not implement textDocument/documentSymbol; no symbols are available", self.language_id
+                )
+                return DocumentSymbols([])
 
             # no cached result: get the raw root symbols from the language server
             document_symbols = self._build_document_symbols_from_raw_symbols(relative_file_path, file_buffer=file_data)
@@ -2332,6 +2401,10 @@ class SolidLanguageServer(ABC):
                     package_symbol["children"].append(file_symbol)
 
             return result
+
+        if not self._supports_document_symbols():
+            log.debug("The language server '%s' does not implement textDocument/documentSymbol; no symbols are available", self.language_id)
+            return []
 
         if within_relative_path:
             within_abs_path = os.path.join(self.repository_root_path, within_relative_path)
