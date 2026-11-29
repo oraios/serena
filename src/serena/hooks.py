@@ -37,7 +37,11 @@ class HookClient(Enum):
 
 class Hook(ABC):
     def __init__(self, client: HookClient):
-        raw = sys.stdin.read()
+        # the payload is JSON and therefore UTF-8; do not decode it with the (locale-dependent) text layer of stdin,
+        # which on Windows with a legacy ANSI code page (e.g. cp932) corrupts multi-byte characters and breaks the JSON
+        stdin_buffer = getattr(sys.stdin, "buffer", None)
+        # (utf-8-sig tolerates a BOM as written by some Windows shells; undecodable bytes must not kill the hook)
+        raw = stdin_buffer.read().decode("utf-8-sig", errors="replace") if stdin_buffer is not None else sys.stdin.read()
         input_data = json.loads(raw, strict=False)
         self._input_data = input_data
         self._client = client
