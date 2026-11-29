@@ -119,3 +119,40 @@ def test_storage_path_is_no_longer_hardcoded_none(tmp_path: Path) -> None:
     storage_path = server._create_base_initialize_params()["initializationOptions"]["storagePath"]
 
     assert storage_path == str(tmp_path / "project" / "cache" / "kotlin")
+
+
+def test_index_dir_is_isolated_between_instances_and_stable_across_restarts(tmp_path: Path) -> None:
+    # create concurrent servers
+    first, _indexing_complete, _intellij_server_ready = _make_server(tmp_path)
+    second, _indexing_complete, _intellij_server_ready = _make_server(tmp_path)
+    try:
+        # read initialization options
+        first_options = first._create_base_initialize_params()["initializationOptions"]
+        second_options = second._create_base_initialize_params()["initializationOptions"]
+        first_index_dir = Path(first_options["indexDir"])
+        second_index_dir = Path(second_options["indexDir"])
+        first_storage_path = Path(first_options["storagePath"])
+        second_storage_path = Path(second_options["storagePath"])
+
+        # verify project-local isolation
+        assert first_index_dir.is_relative_to(first_storage_path)
+        assert first_index_dir != first_storage_path
+        assert second_index_dir.is_relative_to(second_storage_path)
+        assert second_index_dir != second_storage_path
+        assert first_options["indexDir"] != second_options["indexDir"]
+    finally:
+        # stop concurrent servers
+        first.stop()
+        second.stop()
+
+    # restart the first server
+    restarted, _indexing_complete, _intellij_server_ready = _make_server(tmp_path)
+    try:
+        # read restarted options
+        restarted_options = restarted._create_base_initialize_params()["initializationOptions"]
+
+        # verify stable index location
+        assert restarted_options["indexDir"] == first_options["indexDir"]
+    finally:
+        # stop restarted server
+        restarted.stop()

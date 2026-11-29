@@ -45,6 +45,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     if the IDE's plugin server is not reachable.
 
 * Language Servers:
+  - Fix: concurrent Kotlin language servers (e.g. Kotlin LSP 271) now keep their index inside their own project
+    cache directory (so the index may be rebuilt once), avoiding index lock errors (#2266)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: detect Elixir installed via a Windows batch launcher
   - Fix: a language server process that exited while its child processes kept running (e.g. after being

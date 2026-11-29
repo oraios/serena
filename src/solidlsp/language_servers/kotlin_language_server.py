@@ -19,8 +19,9 @@ IntelliJ system directory:
     KLS is built on IntelliJ's platform, which by default creates a new ~52 MB
     idea-system<random>/ directory in /tmp for each instance. These directories
     are never cleaned up, which can exhaust RAM on tmpfs systems after many runs.
-    Serena redirects idea.system.path to the claimed project cache's kotlin-lsp-system directory,
-    preserving the index across sessions while isolating concurrent instances.
+    Serena redirects idea.system.path to the claimed project cache's kotlin-lsp-system directory
+    and sets indexDir within the same claimed cache, preserving data across sessions while
+    isolating concurrent instances.
 """
 # SPDX-License-Identifier: MIT
 
@@ -525,6 +526,7 @@ class KotlinLanguageServer(SolidLanguageServer):
             "initializationOptions": {
                 "workspaceFolders": [root_uri],
                 "storagePath": storage_dir,
+                "indexDir": os.path.join(storage_dir, "kotlin-lsp-index"),
                 "codegen": {"enabled": False},
                 "compiler": {"jvm": {"target": "default"}},
                 "completion": {"snippets": {"enabled": True}},
