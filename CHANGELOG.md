@@ -10,6 +10,12 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Add new modes `ext-full` and `ext-readonly` to conveniently enable external project access when using
     the REPL interface.
   - Remove unnecessary sections from Claude Code system prompt override, which will be phased out (#2259)
+  - Improve initial instructions for REPL mode in order to make clear that functionality is centrally 
+    provided through the `serena_repl` tool, which should be loaded immediately.
+    This applies, in particular, to Claude Code with single-project activation at startup in combination
+    with tool search, as the REPL's scope is provided in the REPL tool's description rather than
+    the project activation message/initial instructions in this case, with the tool's description 
+    being loaded lazily.
   - Fix: `planning` mode now correctly excludes all editing tools/functions (#2210)
   - Fix: `read_file`, `search_for_pattern` and `replace_in_files` failed with a `UnicodeDecodeError` on a
     project file whose encoding differs from the project's configured `encoding` (e.g. a UTF-16 file saved
@@ -31,6 +37,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Performance: the symbol caches were rewritten in full after every tool call that fetched new symbols,
     which takes noticeable time for large projects; they are now saved at most every 30 s, and always when
     language servers are stopped or restarted
+  - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
+    conversation, although the Serena Instructions Manual was still in context (#2293)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
@@ -73,6 +81,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: every line a language server wrote to stderr was followed by an empty line in Serena's log
   - BSL: upgrade to bsl-language-server 1.0.7; wait for the server's initial indexing instead
     of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
+  - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
+    so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
