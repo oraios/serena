@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "serena-cangjie"
+version = "0.1.0"
+description = "Cangjie language support for Serena using cjls"
+requires-python = ">=3.11"
+dependencies = ["serena-agent>=2.1.1.dev0"]
+
+[project.entry-points."solidlsp.language_server_registration"]
+cangjie = "serena_cangjie:register"

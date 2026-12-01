@@ -53,3 +53,26 @@ like any other language server:
 language_servers:
   - myls
 ```
+
+## Cangjie with cjls
+
+The Serena source checkout includes the external `serena-cangjie` adapter in
+`adapters/cangjie`. Install [cjls](https://github.com/ide4cj/cjls) on your
+`PATH`. From the Serena checkout, run Serena with the adapter in the same
+Python environment:
+
+```bash
+uv run --with ./adapters/cangjie serena start-mcp-server --project /path/to/cangjie-project
+```
+
+The adapter detects `.cj` files. To select it explicitly in
+`.serena/project.yml`, use:
+
+```yaml
+language_servers:
+  - cangjie
+```
+
+To select a specific cjls executable, set `ls_specific_settings.cangjie.ls_path`
+in your global Serena configuration. For SDK-backed analysis, configure the
+Cangjie SDK as described in the cjls installation guide.
