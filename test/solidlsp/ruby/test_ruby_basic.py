@@ -6,7 +6,7 @@ import pytest
 from solidlsp import SolidLanguageServer
 from solidlsp.ls_config import LanguageServerId
 from solidlsp.ls_utils import SymbolUtils
-from test.solidlsp.conftest import format_symbol_for_assert, has_malformed_name, request_all_symbols
+from test.solidlsp.conftest import document_symbol_names, format_symbol_for_assert, has_malformed_name, request_all_symbols
 
 
 @pytest.mark.ruby
@@ -20,11 +20,8 @@ class TestRubyLanguageServer:
 
     @pytest.mark.parametrize("language_server", [LanguageServerId.RUBY], indirect=True)
     def test_erb_template_is_not_parsed_as_ruby(self, language_server: SolidLanguageServer) -> None:
-        # Opened with the language id "ruby", ruby-lsp reads every HTML `class=` attribute as a class that never
-        # closes. In a large template that tree nests past the JSON generator's limit and the server stops answering.
-        erb_path = os.path.join("views", "show.erb")
-        all_symbols, _ = language_server.request_document_symbols(erb_path).get_all_symbols_and_roots()
-        assert not any(sym.get("name") == "class" for sym in all_symbols), "HTML class attributes were reported as Ruby classes"
+        symbol_names = document_symbol_names(language_server, os.path.join("views", "show.erb"))
+        assert "class" not in symbol_names, "HTML class attributes were reported as Ruby classes"
 
     @pytest.mark.parametrize("language_server", [LanguageServerId.RUBY], indirect=True)
     def test_find_referencing_symbols(self, language_server: SolidLanguageServer) -> None:

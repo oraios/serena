@@ -104,7 +104,9 @@ class RubyLsp(SolidLanguageServer):
     def _get_language_id_for_file(self, relative_file_path: str) -> str:
         # ruby-lsp parses a document by its language id: an ERB template sent as "ruby" is read as
         # plain Ruby, where every HTML `class=` attribute opens a class that never closes.
-        return "erb" if relative_file_path.endswith(".erb") else super()._get_language_id_for_file(relative_file_path)
+        if relative_file_path.endswith(".erb"):
+            return "erb"
+        return super()._get_language_id_for_file(relative_file_path)
 
     @staticmethod
     def _setup_runtime_dependencies(
