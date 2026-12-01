@@ -78,9 +78,10 @@ def verify_clojure_cli() -> None:
     if "-Aaliases" not in help_proc.stdout:
         raise RuntimeError("Detected a Clojure executable, but it does not support '-Aaliases'.\n" + install_msg)
 
-    spath_proc = run_command(["clojure", "-Spath"], capture_output=False)
-    if spath_proc.returncode != 0:
-        raise RuntimeError("`clojure -Spath` failed; please upgrade to Clojure CLI ≥ 1.10.")
+    try:
+        run_command(["clojure", "-Spath"], capture_output=False)
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError("`clojure -Spath` failed; please upgrade to Clojure CLI ≥ 1.10.") from e
 
 
 class ClojureLSP(SolidLanguageServer):
