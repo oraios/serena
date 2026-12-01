@@ -83,6 +83,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
   - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
     so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
+  - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so every HTML `class=` attribute
+    was reported as a nested class. On a large template the language server stopped answering, and all
+    subsequent symbol requests hung until the tool timeout
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
