@@ -24,7 +24,7 @@ from sensai.util.helper import mark_used
 from sensai.util.pickle import getstate
 from sensai.util.string import ToStringMixin
 
-from serena.util.file_system import match_path
+from serena.util.file_system import directory_symlink_points_to_ancestor, match_path
 from serena.util.text_utils import MatchedConsecutiveLines
 from solidlsp import ls_types
 from solidlsp.dependency_provider import (
@@ -2234,7 +2234,7 @@ class SolidLanguageServer(ABC):
         all_relative_file_paths: set[str] | None = None
 
         # Helper function to recursively process directories
-        def process_directory(abs_dir_path: str) -> list[ls_types.UnifiedSymbolInformation]:
+        def process_directory(abs_dir_path: str, walk_root: str) -> list[ls_types.UnifiedSymbolInformation]:
             rel_dir_path: str | None
             try:
                 rel_dir_path = str(Path(abs_dir_path).relative_to(self.repository_root_path))
@@ -2293,7 +2293,11 @@ class SolidLanguageServer(ABC):
                     continue
 
                 if is_dir:
-                    child_symbols = process_directory(contained_dir_or_file_abs_path)
+                    if contained_dir_or_file_entry.is_symlink() and directory_symlink_points_to_ancestor(
+                        contained_dir_or_file_entry, walk_root
+                    ):
+                        continue
+                    child_symbols = process_directory(contained_dir_or_file_abs_path, walk_root)
                     package_symbol["children"].extend(child_symbols)
                     for child in child_symbols:
                         child["parent"] = package_symbol
@@ -2344,12 +2348,12 @@ class SolidLanguageServer(ABC):
                 return root_nodes
             else:
                 self.PathWorkspaceStatus.from_abs_resolved_path(Path(within_abs_path).resolve(), self).check_within_workspace_or_raise()
-                return process_directory(within_abs_path)
+                return process_directory(within_abs_path, within_abs_path)
         else:
             all_relative_file_paths = set()
             full_result = []
             for root in self.config.get_absolute_workspace_folders(self.repository_root_path):
-                full_result.extend(process_directory(root))
+                full_result.extend(process_directory(root, root))
 
             # prune cache entries based on the files that were actually discovered during the traversal
             self._document_symbols_cache.prune_stale_entries(all_relative_file_paths)
