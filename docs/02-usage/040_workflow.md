@@ -206,10 +206,17 @@ this can be enabled via Serena's dedicated **external project access methods**:
     You can enable it through [modes](modes):
       * Enable mode `ext-full` to give agents full access to external projects.
       * Enable mode `ext-readonly` to give agents read-only access to external projects.
+    
+    The agent can then write code like this:
+    ```python
+    with ext.project_context("my-other-project"):    
+        lsp.find_symbol("Configuration")  # finds class Configuration in the other project
+    ```
+
   * When using the legacy tools interface, this functionality is provided by the `query_project` tool (alongside `list_queryable_projects`).
     It provides read-only access and can be enabled through [mode](modes) `query_projects`.
 
-The project to be accessed must be known to Serena (i.e. a Serena project must have been created it as described above).
+The project to be accessed must be known to Serena (i.e. a Serena project must have been created as described above).
 
 Depending on the language backend being used, the management of resources for external projects varies:
 
