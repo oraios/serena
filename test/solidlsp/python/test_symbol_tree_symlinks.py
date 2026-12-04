@@ -32,6 +32,7 @@ def test_symbol_tree_symlink_discovery(tmp_path: Path, trusted: bool) -> None:
             (root / name).symlink_to(target, target_is_directory=True)
         (root / "excluded.py").symlink_to(outside / "source.py")
         (root / "excluded").symlink_to(outside, target_is_directory=True)
+        (ignored / "back").symlink_to(root, target_is_directory=True)
     except OSError as exc:
         pytest.skip(f"Symbolic links are unavailable: {exc}")
 
