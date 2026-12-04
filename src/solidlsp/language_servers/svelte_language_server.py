@@ -644,24 +644,24 @@ class SvelteLanguageServer(SolidLanguageServer):
         For .svelte files: svelte LS + ``$/getComponentReferences``.
         For .ts/.js files: companion TS server (svelte-plugin-aware) merged with
         svelte LS ``$/getFileReferences`` to maximise cross-file coverage.
-        Falls back to svelte-LS-only behaviour when companion is unavailable.
+        Returns only file-level references for TS/JS files if the companion is unavailable.
         """
-        symbol_refs = super().request_references(relative_file_path, line, column)
         normalize_helper = self.ReferencesLocationRequest(self, relative_file_path, line, column)
 
         if _is_ts_file(relative_file_path):
-            # augment with svelte LS file-level references
-            raw = self.server.send_request("$/getFileReferences", cast(Any, self._resolve_file_uri(relative_file_path)))
-            file_refs = normalize_helper.normalize_response(raw if isinstance(raw, list) else [])
-            symbol_refs = self._deduplicate_reference_locations(symbol_refs, file_refs)
-
-            # augment with companion TS server (typescript-svelte-plugin gives .svelte awareness)
+            # Opening a TS/JS document in svelteserver can invalidate its export snapshot.
+            # The file-level request needs only a URI and does not open the document.
+            symbol_refs = []
             if self._ts_server is not None:
                 with self._ts_server.open_file(relative_file_path):
-                    ts_refs = self._ts_server.request_references(relative_file_path, line, column)
-                symbol_refs = self._deduplicate_reference_locations(symbol_refs, ts_refs)
+                    symbol_refs = self._ts_server.request_references(relative_file_path, line, column)
 
-        elif _is_svelte_file(relative_file_path):
+            raw = self.server.send_request("$/getFileReferences", cast(Any, self._resolve_file_uri(relative_file_path)))
+            file_refs = normalize_helper.normalize_response(raw if isinstance(raw, list) else [])
+            return self._deduplicate_reference_locations(symbol_refs, file_refs)
+
+        symbol_refs = super().request_references(relative_file_path, line, column)
+        if _is_svelte_file(relative_file_path):
             raw = self.server.send_request("$/getComponentReferences", cast(Any, self._resolve_file_uri(relative_file_path)))
             comp_refs = normalize_helper.normalize_response(raw if isinstance(raw, list) else [])
             symbol_refs = self._deduplicate_reference_locations(symbol_refs, comp_refs)
