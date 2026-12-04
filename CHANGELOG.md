@@ -47,6 +47,10 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Language Servers:
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: detect Elixir installed via a Windows batch launcher
+  - F#: startup now waits for FsAutoComplete to report its workspace load as finished
+    (`fsharp/notifyWorkspace`, kind `workspaceLoad`) instead of returning as soon as
+    `initialized` has been sent, so requests are no longer answered from a project graph
+    that is still loading (#1209)
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the
     tool timeout
