@@ -292,9 +292,7 @@ class TestMissingMemoryAccess:
 
         assert list(fs_manager._project_memory_dir.iterdir()) == []
 
-    def test_failed_global_read_does_not_create_global_topic_directory(
-        self, fs_manager: MemoryManager, tmp_path, monkeypatch
-    ) -> None:
+    def test_failed_global_read_does_not_create_global_topic_directory(self, fs_manager: MemoryManager, tmp_path, monkeypatch) -> None:
         global_dir = tmp_path / "global"
         monkeypatch.setattr(fs_manager, "_global_memory_dir", global_dir)
 
