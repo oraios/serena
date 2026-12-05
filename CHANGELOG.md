@@ -2,6 +2,9 @@
 
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
+* Memories:
+  - Fix: reading or unsuccessfully modifying a non-existent topic-scoped memory no longer creates empty directories (#2322)
+
 * General:
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
