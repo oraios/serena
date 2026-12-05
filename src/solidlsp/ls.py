@@ -3115,9 +3115,18 @@ class SolidLanguageServer(ABC):
         version.append(self._raw_document_symbols_cache_version())
         return tuple(version)
 
+    def _prune_symbol_cache(self, cache: dict[str, Any]) -> bool:
+        """Remove entries for files that no longer exist, returning whether the cache changed."""
+        obsolete_paths = [path for path in cache if not os.path.isfile(os.path.join(self.repository_root_path, path))]
+        for path in obsolete_paths:
+            del cache[path]
+        return bool(obsolete_paths)
+
     def _save_raw_document_symbols_cache(self) -> None:
         cache_file = self.cache_dir / self.RAW_DOCUMENT_SYMBOL_CACHE_FILENAME
 
+        if self._prune_symbol_cache(self._raw_document_symbols_cache):
+            self._raw_document_symbols_cache_is_modified = True
         if not self._raw_document_symbols_cache_is_modified:
             log.debug("No changes to raw document symbols cache, skipping save")
             return
@@ -3171,6 +3180,7 @@ class SolidLanguageServer(ABC):
                 saved_cache = load_cache(str(cache_file), self._raw_document_symbols_cache_version(), loader=self._cache_loader)
                 if saved_cache is not None:
                     self._raw_document_symbols_cache = saved_cache
+                    self._raw_document_symbols_cache_is_modified = self._prune_symbol_cache(self._raw_document_symbols_cache)
                     log.info(f"Loaded {len(self._raw_document_symbols_cache)} entries from raw document symbols cache.")
             except Exception as e:
                 # cache can become corrupt, so just skip loading it
@@ -3183,6 +3193,8 @@ class SolidLanguageServer(ABC):
     def _save_document_symbols_cache(self) -> None:
         cache_file = self.cache_dir / self.DOCUMENT_SYMBOL_CACHE_FILENAME
 
+        if self._prune_symbol_cache(self._document_symbols_cache):
+            self._document_symbols_cache_is_modified = True
         if not self._document_symbols_cache_is_modified:
             log.debug("No changes to document symbols cache, skipping save")
             return
@@ -3206,6 +3218,7 @@ class SolidLanguageServer(ABC):
                 saved_cache = load_cache(str(cache_file), self._document_symbols_cache_version(), loader=self._cache_loader)
                 if saved_cache is not None:
                     self._document_symbols_cache = saved_cache
+                    self._document_symbols_cache_is_modified = self._prune_symbol_cache(self._document_symbols_cache)
                     log.info(f"Loaded {len(self._document_symbols_cache)} entries from document symbols cache.")
             except Exception as e:
                 # cache can become corrupt, so just skip loading it
