@@ -272,6 +272,38 @@ def _write(manager: MemoryManager, name: str, content: str) -> None:
     manager.save_memory(name, content, is_tool_context=False)
 
 
+class TestMissingMemoryAccess:
+    def test_failed_project_operations_leave_topic_directories_absent(self, fs_manager: MemoryManager) -> None:
+        with pytest.raises(FileNotFoundError):
+            fs_manager.load_memory("read_topic/missing")
+        delete_result = fs_manager.delete_memory("delete_topic/missing", is_tool_context=False)
+        assert delete_result == "Memory delete_topic/missing not found."
+        with pytest.raises(FileNotFoundError):
+            fs_manager.edit_memory(
+                "edit_topic/missing",
+                needle="needle",
+                repl="replacement",
+                mode="literal",
+                allow_multiple_occurrences=False,
+                is_tool_context=False,
+            )
+        with pytest.raises(FileNotFoundError):
+            fs_manager.move_memory("move_topic/missing", "new_topic/destination", is_tool_context=False)
+
+        assert list(fs_manager._project_memory_dir.iterdir()) == []
+
+    def test_failed_global_read_does_not_create_global_topic_directory(
+        self, fs_manager: MemoryManager, tmp_path, monkeypatch
+    ) -> None:
+        global_dir = tmp_path / "global"
+        monkeypatch.setattr(fs_manager, "_global_memory_dir", global_dir)
+
+        with pytest.raises(FileNotFoundError):
+            fs_manager.load_memory("global/read_topic/missing")
+
+        assert not global_dir.exists()
+
+
 class TestSaveAndEditMemoryAreAtomic:
     """Regression for issue #1958: ``save_memory``/``edit_memory`` used a plain
     ``open(path, "w")``, which truncates the file before the new content is written. An
