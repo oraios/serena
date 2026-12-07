@@ -114,6 +114,7 @@ class LSPFileBuffer:
         self._read_file_modified_date: float | None = None
         self._read_file_modified_date_passed_to_ls: float | None = None
         self._contents: str | None = None
+        self._used_fallback_encoding = False
         self.version = version
         self.language_id = language_id
         self.ref_count = ref_count
@@ -203,9 +204,16 @@ class LSPFileBuffer:
         self._invalidate_cached_data(file_modified_date)
         if self._contents is None:
             self._read_file_modified_date = file_modified_date
-            self._contents = FileUtils.read_file(str(self.abs_path), self.encoding)
+            decoded = FileUtils.read_file_with_decoding_info(str(self.abs_path), self.encoding)
+            self._contents = decoded.text
+            self._used_fallback_encoding = decoded.used_fallback_encoding
             self._content_hash = None
         return self._contents
+
+    @property
+    def used_fallback_encoding(self) -> bool:
+        """:return: whether the buffered contents were decoded with a fallback encoding."""
+        return self._used_fallback_encoding
 
     @contents.setter
     def contents(self, new_contents: str) -> None:

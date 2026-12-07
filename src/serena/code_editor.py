@@ -13,7 +13,7 @@ from serena.jetbrains.jetbrains_plugin_client import JetBrainsPluginClient, Serv
 from serena.symbol import JetBrainsSymbol, LanguageServerSymbol, LanguageServerSymbolRetriever, PositionInFile, Symbol
 from solidlsp import SolidLanguageServer, ls_types
 from solidlsp.ls import LSPFileBuffer
-from solidlsp.ls_utils import PathUtils, TextStepper, TextUtils
+from solidlsp.ls_utils import FileUtils, PathUtils, TextStepper, TextUtils
 
 from .project import Project
 from .util.file_proxy import FileProxy
@@ -33,6 +33,11 @@ class CodeEditor(Generic[TSymbol], ABC):
     class EditedFile(ABC):
         def __init__(self, relative_path: str) -> None:
             self.relative_path = relative_path
+
+        @property
+        def used_fallback_encoding(self) -> bool:
+            """:return: whether the file contents were decoded with a fallback encoding."""
+            return False
 
         @abstractmethod
         def get_contents(self) -> str:
@@ -87,13 +92,22 @@ class CodeEditor(Generic[TSymbol], ABC):
         if FileProxy.is_external_path(relative_path, self.project):
             raise ValueError(f"Cannot edit external file: {relative_path}")
         with self._open_file_context(relative_path) as edited_file:
+            self._require_configured_encoding(edited_file)
             yield edited_file
             # save the file
             self._save_edited_file(edited_file)
 
+    def _require_configured_encoding(self, edited_file: "CodeEditor.EditedFile") -> None:
+        if edited_file.used_fallback_encoding:
+            raise ValueError(
+                f"Cannot edit {edited_file.relative_path!r} because it could not be decoded using the project encoding {self.encoding!r}. "
+                "Set the correct encoding in the project configuration or convert the file before editing."
+            )
+
     def _save_edited_file(self, edited_file: "CodeEditor.EditedFile") -> None:
         abs_path = os.path.join(self.project_root, edited_file.relative_path)
         new_contents = edited_file.get_contents()
+        self._require_configured_encoding(edited_file)
         write_file_atomic(abs_path, new_contents, encoding=self.encoding, newline=self.newline)
 
     @abstractmethod
@@ -314,6 +328,10 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
             self._lang_server = lang_server
             self._file_buffer = file_buffer
 
+        @property
+        def used_fallback_encoding(self) -> bool:
+            return self._file_buffer.used_fallback_encoding
+
         def get_contents(self) -> str:
             return self._file_buffer.contents
 
@@ -453,7 +471,17 @@ class JetBrainsCodeEditor(CodeEditor[JetBrainsSymbol]):
             super().__init__(relative_path)
             path = os.path.join(project.project_root, relative_path)
             log.info("Editing file: %s", path)
-            self._content = FileProxy.from_project_relative_path(project, relative_path).get_contents()
+            if FileProxy.is_external_path(relative_path, project):
+                self._content = FileProxy.from_project_relative_path(project, relative_path).get_contents()
+                self._used_fallback_encoding = False
+            else:
+                decoded = FileUtils.read_file_with_decoding_info(path, project.project_config.encoding)
+                self._content = decoded.text
+                self._used_fallback_encoding = decoded.used_fallback_encoding
+
+        @property
+        def used_fallback_encoding(self) -> bool:
+            return self._used_fallback_encoding
 
         def get_contents(self) -> str:
             return self._content
