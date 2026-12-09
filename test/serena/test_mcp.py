@@ -1,8 +1,15 @@
 """Tests for the mcp.py module in serena."""
 
+import sys
+from pathlib import Path
+
+import anyio
 import pytest
+from mcp.client import Client
+from mcp.client.stdio import StdioServerParameters
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.tools.base import Tool as MCPTool
+from mcp_types import TextContent
 
 from serena.agent import Tool, ToolRegistry
 from serena.analytics import ReplFacadeMethodUsageStats
@@ -310,3 +317,39 @@ def test_make_tool_all_tools(tool_class) -> None:
 
     # The description should be a string (either from docstring or default)
     assert isinstance(mcp_tool.description, str)
+
+
+def test_get_current_config_before_project_activation(tmp_path: Path) -> None:
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=[
+            "-c",
+            "from serena.cli import top_level; top_level()",
+            "start-mcp-server",
+            "--transport",
+            "stdio",
+            "--agent-interface",
+            "tools",
+            "--enable-web-dashboard",
+            "false",
+            "--open-web-dashboard",
+            "false",
+            "--enable-gui-log-window",
+            "false",
+        ],
+        cwd=tmp_path,
+        env={"SERENA_HOME": str(tmp_path / ".serena"), "SERENA_USAGE_REPORTING": "false"},
+    )
+
+    async def check_config() -> None:
+        with anyio.fail_after(20):
+            async with Client(server) as client:
+                result = await client.call_tool("get_current_config", {})
+
+        assert not result.is_error, result.content
+        text = "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+        assert "Current configuration:" in text
+        assert "No active project" in text
+        assert "Available projects:" in text
+
+    anyio.run(check_config)
