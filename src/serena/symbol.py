@@ -18,8 +18,11 @@ import serena.jetbrains.jetbrains_types as jb
 from solidlsp import SolidLanguageServer, ls_types
 from solidlsp.ls import LSPFileBuffer
 from solidlsp.ls import ReferenceInSymbol as LSPReferenceInSymbol
+from solidlsp.ls_exceptions import SolidLSPException
 from solidlsp.ls_types import Position, SymbolKind, UnifiedSymbolInformation
 from solidlsp.ls_utils import TextUtils
+from solidlsp.lsp_protocol_handler.lsp_types import ErrorCodes
+from solidlsp.lsp_protocol_handler.server import LSPError
 
 from .ls_manager import LanguageServerManager
 from .project import Project
@@ -593,7 +596,12 @@ class LanguageServerSymbolRetriever:
         Returns None if no information is available.
         """
         lang_server = self.get_language_server(relative_file_path)
-        hover_info = lang_server.request_hover(relative_file_path=relative_file_path, line=line, column=column, file_buffer=file_buffer)
+        try:
+            hover_info = lang_server.request_hover(relative_file_path=relative_file_path, line=line, column=column, file_buffer=file_buffer)
+        except SolidLSPException as e:
+            if isinstance(e.cause, LSPError) and e.cause.code == ErrorCodes.MethodNotFound:
+                return None
+            raise
         if hover_info is None:
             return None
 
@@ -930,6 +938,8 @@ class LanguageServerSymbolRetriever:
         assert symbol_location.line is not None
         assert symbol_location.column is not None
         lang_server = self.get_language_server(symbol_location.relative_path)
+        if not lang_server.supports_implementation_request():
+            return []
         implementing_symbols = lang_server.request_implementing_symbols(
             relative_file_path=symbol_location.relative_path,
             line=symbol_location.line,

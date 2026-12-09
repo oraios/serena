@@ -1,10 +1,20 @@
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import pytest
 
 from serena.jetbrains.jetbrains_types import SymbolDTO, SymbolDTOKey
 from serena.project import Project
-from serena.symbol import LanguageServerSymbol, LanguageServerSymbolRetriever, NamePathComponent, NamePathMatcher
+from serena.symbol import (
+    LanguageServerSymbol,
+    LanguageServerSymbolLocation,
+    LanguageServerSymbolRetriever,
+    NamePathComponent,
+    NamePathMatcher,
+)
+from solidlsp.ls_exceptions import SolidLSPException
+from solidlsp.lsp_protocol_handler.lsp_types import ErrorCodes
+from solidlsp.lsp_protocol_handler.server import LSPError
 from test.solidlsp.conftest import PYTHON_BACKEND_LANGUAGES
 
 
@@ -274,6 +284,57 @@ def _make_mock_symbols(count: int, *, relative_path: str = "test_repo/services.p
         sym.symbol_root = {}
         symbols.append(sym)
     return symbols
+
+
+class TestUnsupportedLanguageServerRequests:
+    @pytest.fixture
+    def retriever_and_language_server(self, monkeypatch: pytest.MonkeyPatch) -> tuple[LanguageServerSymbolRetriever, MagicMock]:
+        project = MagicMock()
+        project.serena_config.symbol_info_budget = 0.0
+        project.project_config.symbol_info_budget = None
+        retriever = LanguageServerSymbolRetriever(project)
+        language_server = MagicMock()
+        language_server.open_file.return_value = nullcontext()
+        monkeypatch.setattr(retriever, "get_language_server", lambda _: language_server)
+        return retriever, language_server
+
+    def test_find_implementations_returns_empty_without_issuing_unsupported_request(
+        self, retriever_and_language_server: tuple[LanguageServerSymbolRetriever, MagicMock], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        retriever, language_server = retriever_and_language_server
+        language_server.supports_implementation_request.return_value = False
+        symbol = MagicMock()
+        symbol.location = LanguageServerSymbolLocation("test_repo/services.py", 1, 0)
+        monkeypatch.setattr(retriever, "find_unique", lambda *args, **kwargs: symbol)
+
+        result = retriever.find_implementing_symbols("Service", "test_repo/services.py")
+
+        assert result == []
+        language_server.request_implementing_symbols.assert_not_called()
+
+    def test_hover_method_not_found_leaves_symbol_info_empty(
+        self, retriever_and_language_server: tuple[LanguageServerSymbolRetriever, MagicMock]
+    ) -> None:
+        retriever, language_server = retriever_and_language_server
+        language_server.request_hover.side_effect = SolidLSPException(
+            "hover unsupported", cause=LSPError(ErrorCodes.MethodNotFound, "method not found")
+        )
+        symbol = _make_mock_symbols(1)[0]
+
+        result = retriever.request_info_for_symbol_batch([symbol])
+
+        assert result == {symbol: None}
+
+    def test_other_hover_errors_propagate(self, retriever_and_language_server: tuple[LanguageServerSymbolRetriever, MagicMock]) -> None:
+        retriever, language_server = retriever_and_language_server
+        failure = SolidLSPException("hover failed", cause=LSPError(ErrorCodes.InternalError, "internal error"))
+        language_server.request_hover.side_effect = failure
+        symbol = _make_mock_symbols(1)[0]
+
+        with pytest.raises(SolidLSPException) as exc_info:
+            retriever.request_info_for_symbol_batch([symbol])
+
+        assert exc_info.value is failure
 
 
 @pytest.mark.python

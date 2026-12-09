@@ -1448,7 +1448,7 @@ class TestPromptProvision:
         try:
             result = agent.get_tool(tool_class).apply_ex(catch_exceptions=False, **kwargs)
         finally:
-            SessionRegistry._next_session_id = old_method
+            SessionRegistry._next_session_id = staticmethod(old_method)  # type: ignore[invalid-assignment]
         return result
 
     @staticmethod
@@ -1533,6 +1533,42 @@ class TestPromptProvision:
 
         result2 = self._call_tool(serena_agent, ActivateProjectTool, project=project_name, session_id=session)
         self._assert_activation_message(result2, project_name, present=True)
+
+    def test_project_activation_prompt_uses_active_tools(self, serena_config) -> None:
+        project_name = "test_repo_python"
+        excluded_tools = {
+            "rename_symbol",
+            "safe_delete_symbol",
+            "replace_symbol_body",
+            "insert_after_symbol",
+            "insert_before_symbol",
+            "find_referencing_symbols",
+        }
+        registered_project = serena_config.get_registered_project(project_name)
+        assert registered_project is not None
+        registered_project.project_config.language_servers = []
+        registered_project.project_config.default_modes = ["editing"]
+        registered_project.project_config.excluded_tools = sorted(excluded_tools)
+        serena_config.base_modes = ["interactive"]
+
+        agent = SerenaAgent(project=None, serena_config=serena_config, context=SerenaAgentContext.from_name("ide"))
+        try:
+            # Populate the prompt-parameter cache before project activation changes the active tools.
+            agent.create_system_prompt()
+            result = self._call_tool(agent, ActivateProjectTool, project=project_name, session_id="session1")
+            agent.execute_task(lambda: None)
+
+            self._assert_activation_message(result, project_name, present=True)
+            assert "`replace_content`" in result
+            assert excluded_tools.isdisjoint(agent.get_active_tool_names())
+            assert excluded_tools <= {tool.get_name() for tool in agent.get_exposed_tool_instances()}
+            for tool_name in excluded_tools:
+                assert f"`{tool_name}`" not in result
+            assert "do not re-read" not in result
+            assert "do not need to re-read" not in result
+            assert "re-run the build / test suite" not in result
+        finally:
+            agent.on_shutdown(timeout=5)
 
     @pytest.mark.python
     @pytest.mark.skipif(not language_server_tests_enabled(LanguageServerId.PYTHON), reason="python tests are disabled in this environment")

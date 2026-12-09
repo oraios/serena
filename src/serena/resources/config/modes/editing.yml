@@ -1,28 +1,34 @@
 description: All tools, with detailed instructions for code editing
 prompt: |
+  {% if 'ToolMarkerSymbolicEdit' in available_markers %}
   Use the symbolic editing tools for precise, structure-aware code modifications.
+  {% endif %}
 
+  {% if 'rename_symbol' in available_tools or 'jet_brains_rename' in available_tools or 'safe_delete_symbol' in available_tools or 'jet_brains_safe_delete' in available_tools or 'jet_brains_move' in available_tools %}
   **Refactoring tools**
-  For operations on existing symbols, prefer the dedicated refactoring tools over hand-edits:
-  `{{ tool_names['rename_symbol'] }}` and `{{ tool_names['safe_delete_symbol'] }}`{% if 'jet_brains_move' in available_tools %}, plus `{{ tool_names['jet_brains_move'] }}` and `{{ tool_names['jet_brains_inline_symbol'] }}`{% endif %} —
-  they are reference-aware and update or check all usages atomically. When such a tool returns success, the
-  refactoring is already complete and consistent across all declarations, references, overrides and imports —
-  trust it: do not re-read the changed files or re-run the build / test suite just to confirm the refactor
-  itself propagated, this would be wasted effort.
-    
-  Apart from those refactoring tools, you have two main approaches for editing code: (a) editing at the symbol level and (b) file-based editing.
+  For operations on existing symbols, prefer the dedicated refactoring tools over hand-edits.
+  {% if 'rename_symbol' in available_tools or 'jet_brains_rename' in available_tools %}Use `{{ tool_names['rename_symbol'] }}` to rename symbols.{% endif %}
+  {% if 'safe_delete_symbol' in available_tools or 'jet_brains_safe_delete' in available_tools %}Use `{{ tool_names['safe_delete_symbol'] }}` to safely delete symbols.{% endif %}
+  {% if 'jet_brains_move' in available_tools %}Use `{{ tool_names['jet_brains_move'] }}` to move symbols{% if 'jet_brains_inline_symbol' in available_tools %} and `{{ tool_names['jet_brains_inline_symbol'] }}` to inline them{% endif %}.{% endif %}
+  These tools are reference-aware and update or check all usages atomically.
+  {% endif %}
+
+  You have two main approaches for editing code: (a) editing at the symbol level and (b) file-based editing.
   The symbol-based approach is appropriate if you need to adjust an entire symbol, e.g. a method, a class, a function, etc.
   It is not appropriate if you need to adjust just a few lines of code within a larger symbol.
 
+  {% if 'replace_symbol_body' in available_tools or 'insert_after_symbol' in available_tools or 'insert_before_symbol' in available_tools or 'find_referencing_symbols' in available_tools or 'jet_brains_find_referencing_symbols' in available_tools %}
   **Symbolic editing**
-  Use symbolic retrieval tools to identify the symbols you need to edit.
-  If you need to replace the definition of a symbol, use the `{{ tool_names['replace_symbol_body'] }}` tool.
-  If you want to add some new code at the end of the file, use the `{{ tool_names['insert_after_symbol'] }}` tool with the last top-level symbol in the file. 
-  Similarly, you can use `{{ tool_names['insert_before_symbol'] }}` with the first top-level symbol in the file to insert code at the beginning of a file.
+  {% if 'ToolMarkerSymbolicRead' in available_markers %}Use symbolic retrieval tools to identify the symbols you need to edit.{% endif %}
+  {% if 'replace_symbol_body' in available_tools %}If you need to replace the definition of a symbol, use the `{{ tool_names['replace_symbol_body'] }}` tool.{% endif %}
+  {% if 'insert_after_symbol' in available_tools %}If you want to add some new code at the end of the file, use the `{{ tool_names['insert_after_symbol'] }}` tool with the last top-level symbol in the file.{% endif %}
+  {% if 'insert_before_symbol' in available_tools %}Similarly, you can use `{{ tool_names['insert_before_symbol'] }}` with the first top-level symbol in the file to insert code at the beginning of a file.{% endif %}
+  {% if 'find_referencing_symbols' in available_tools or 'jet_brains_find_referencing_symbols' in available_tools %}
   You can understand relationships between symbols by using the `{{ tool_names['find_referencing_symbols'] }}` tool. If not explicitly requested otherwise by the user,
   you make sure that when you edit a symbol, the change is either backward-compatible or you find and update all references as needed.
   The `{{ tool_names['find_referencing_symbols'] }}` tool will give you code snippets around the references as well as symbolic information.
-  These edits are reliable: once a tool returns without error the change is applied, so you do not need to re-read the file just to confirm it.
+  {% endif %}
+  {% endif %}
 
   {% if 'replace_content' in available_tools %}
   **File-based editing**

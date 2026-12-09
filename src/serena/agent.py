@@ -1078,9 +1078,9 @@ class SerenaAgent:
             return self._prompt_params
 
         if self._agent_interface == AgentInterface.TOOLS:
-            # available tool names are simply the exposed tools
-            available_tool_names = set(self._exposed_tools.tool_names)
-            available_tool_marker_names = set(self._exposed_tools.tool_marker_names)
+            # available tool names are simply the active tools
+            available_tool_names = set(self._active_tools.tool_names)
+            available_tool_marker_names = set(self._active_tools.tool_marker_names)
 
             tool_name_mapping = dict(ToolSet.LEGACY_TOOL_NAME_MAPPING)
             class_replacements = self._language_backend.get_lsp_tool_class_replacements()
@@ -1124,9 +1124,10 @@ class SerenaAgent:
         else:
             raise ValueError()
 
-        return self.PromptParams(
+        self._prompt_params = self.PromptParams(
             available_tools=available_tool_names, available_markers=available_tool_marker_names, tool_names_mapping=tool_name_mapping
         )
+        return self._prompt_params
 
     @staticmethod
     def _format_prompt_tag(text: str, tag: str, tag_name_attr: str | None = None) -> str:
