@@ -36,6 +36,7 @@ import logging
 import os
 import pathlib
 import platform
+import re
 import shutil
 import threading
 from typing import Any
@@ -173,15 +174,24 @@ class MatlabLanguageServer(SolidLanguageServer):
                 log.debug(f"Found MATLAB extension in default location: {default_path}")
                 return default_path
 
-            # Search VS Code extensions
+            # Search VS Code extensions, selecting the newest valid semantic version deterministically
             vscode_extensions_dir = os.path.expanduser("~/.vscode/extensions")
             if os.path.exists(vscode_extensions_dir):
+                newest_extension: tuple[tuple[int, ...], str] | None = None
                 for entry in os.listdir(vscode_extensions_dir):
-                    if entry.startswith("mathworks.language-matlab"):
-                        ext_path = os.path.join(vscode_extensions_dir, entry)
-                        if os.path.isdir(ext_path):
-                            log.debug(f"Found MATLAB extension in VS Code: {ext_path}")
-                            return ext_path
+                    match = re.fullmatch(r"mathworks\.language-matlab-(\d+\.\d+\.\d+)", entry)
+                    if match is None:
+                        continue
+                    ext_path = os.path.join(vscode_extensions_dir, entry)
+                    if os.path.isdir(ext_path):
+                        version = tuple(int(part) for part in match.group(1).split("."))
+                        candidate = (version, ext_path)
+                        if newest_extension is None or candidate > newest_extension:
+                            newest_extension = candidate
+                if newest_extension is not None:
+                    _, ext_path = newest_extension
+                    log.debug(f"Found MATLAB extension in VS Code: {ext_path}")
+                    return ext_path
 
             log.debug("MATLAB extension not found in any known location")
             return None
@@ -396,9 +406,12 @@ class MatlabLanguageServer(SolidLanguageServer):
         }
         return initialize_params
 
+    def _supports_pull_diagnostics(self) -> bool:
+        """Use push diagnostics because MathWorks LS does not implement textDocument/diagnostic."""
+        return False
+
     def _start_server(self) -> None:
         """Start the MATLAB Language Server and wait for it to be ready."""
-        root_uri = pathlib.Path(self.repository_root_path).as_uri()
 
         def register_capability_handler(params: dict) -> None:
             assert "registrations" in params
@@ -412,7 +425,10 @@ class MatlabLanguageServer(SolidLanguageServer):
 
         def workspace_folders_handler(params: dict) -> list:
             """Handle workspace/workspaceFolders request from the server."""
-            return [{"uri": root_uri, "name": os.path.basename(self.repository_root_path)}]
+            return [
+                {"uri": pathlib.Path(path).as_uri(), "name": os.path.basename(os.path.normpath(path))}
+                for path in self._abs_workspace_folders_all
+            ]
 
         def workspace_configuration_handler(params: dict) -> list:
             """Handle workspace/configuration request from the server."""

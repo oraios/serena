@@ -356,7 +356,7 @@ class SolidLanguageServer(ABC):
     """
 
     CACHE_FOLDER_NAME = "cache"
-    RAW_DOCUMENT_SYMBOLS_CACHE_VERSION = 1
+    RAW_DOCUMENT_SYMBOLS_CACHE_VERSION = 2
     """
     global version identifier for raw symbol caches; an LS-specific version is defined separately and combined with this.
     This should be incremented whenever there is a change in the way raw document symbols are stored.
@@ -364,7 +364,7 @@ class SolidLanguageServer(ABC):
     the LS-specific version should be incremented instead.
     """
     RAW_DOCUMENT_SYMBOL_CACHE_FILENAME = "raw_document_symbols.pkl"
-    DOCUMENT_SYMBOL_CACHE_VERSION = 5
+    DOCUMENT_SYMBOL_CACHE_VERSION = 6
     """
     defines the version of the high-level document symbol format.
     This should be incremented whenever there is a change in the way document symbols are stored.
@@ -1968,6 +1968,11 @@ class SolidLanguageServer(ABC):
 
             return [json.loads(json_repr) for json_repr in set(json.dumps(item, sort_keys=True) for item in completions_list)]
 
+    @staticmethod
+    def _document_symbols_cache_key(relative_file_path: str) -> str:
+        """Return a platform-independent cache key for a relative source path."""
+        return os.path.normpath(relative_file_path).replace(os.sep, "/")
+
     def _get_raw_document_symbols(
         self, relative_file_path: str, file_data: LSPFileBuffer | None
     ) -> list[SymbolInformation] | list[DocumentSymbol] | None:
@@ -1998,7 +2003,7 @@ class SolidLanguageServer(ABC):
 
         with self._open_file_context(relative_file_path, file_buffer=file_data, open_in_ls=False) as fd:
             # check for cached result
-            cache_key = relative_file_path
+            cache_key = self._document_symbols_cache_key(relative_file_path)
             response = get_cached_raw_document_symbols(cache_key, fd)
             if response is not None:
                 return response
@@ -2077,7 +2082,7 @@ class SolidLanguageServer(ABC):
         """
         with self._open_file_context(relative_file_path, file_buffer, open_in_ls=False) as file_data:
             # check if the desired result is cached
-            cache_key = relative_file_path
+            cache_key = self._document_symbols_cache_key(relative_file_path)
             file_hash_and_result = self._document_symbols_cache.get(cache_key)
             if file_hash_and_result is None:
                 log.debug("No cache hit for document symbols in %s", relative_file_path)

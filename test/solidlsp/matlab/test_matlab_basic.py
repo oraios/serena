@@ -14,7 +14,7 @@ import pytest
 
 from solidlsp import SolidLanguageServer
 from solidlsp.ls_config import LanguageServerId
-from test.conftest import language_server_tests_enabled
+from test.conftest import language_server_tests_enabled, start_ls_context
 from test.solidlsp.conftest import format_symbol_for_assert, has_malformed_name, request_all_symbols
 from test.solidlsp.util.diagnostics import assert_file_diagnostics
 
@@ -83,6 +83,19 @@ class TestMatlabLanguageServerBasics:
         # Scripts may have variables and sections, but less structured symbols
         # Just verify we can get symbols without errors
         assert all_symbols is not None
+
+    @pytest.mark.parametrize("repo_path", [LanguageServerId.MATLAB], indirect=True)
+    def test_matlab_cross_tree_definition_with_additional_workspace(self, repo_path) -> None:
+        """Resolve a definition immediately after adding its source tree as an additional workspace."""
+        with start_ls_context(
+            LanguageServerId.MATLAB,
+            repo_path=str(repo_path),
+            additional_workspace_folders=[str(repo_path / "src")],
+        ) as language_server:
+            definitions = language_server.request_definition("tests/crossTreeCaller.m", 1, 12)
+
+        assert definitions
+        assert definitions[0]["uri"].endswith("crossTreeFunction.m")
 
 
 @pytest.mark.skipif(
