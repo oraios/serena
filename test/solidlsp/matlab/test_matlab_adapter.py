@@ -101,7 +101,7 @@ def test_windows_symbol_caches_share_forward_and_backslash_paths() -> None:
     assert language_server.request_document_symbols("matlab/src/f.m") is document_symbols
     assert language_server.request_document_symbols(r"matlab\src\f.m") is document_symbols
 
-    language_server._request_raw_document_symbols.assert_called_once()
-    language_server._build_document_symbols_from_raw_symbols.assert_called_once()
+    language_server._request_raw_document_symbols.assert_called_once_with("matlab/src/f.m", file_data=file_data)
+    language_server._build_document_symbols_from_raw_symbols.assert_called_once_with("matlab/src/f.m", file_buffer=file_data)
     assert set(language_server._raw_document_symbols_cache) == {"matlab/src/f.m"}
     assert set(language_server._document_symbols_cache) == {"matlab/src/f.m"}

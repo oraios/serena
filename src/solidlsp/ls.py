@@ -2001,9 +2001,10 @@ class SolidLanguageServer(ABC):
             log.debug("perf: raw_document_symbols_cache STALE path=%s", relative_file_path)
             return None
 
+        relative_file_path = self._document_symbols_cache_key(relative_file_path)
         with self._open_file_context(relative_file_path, file_buffer=file_data, open_in_ls=False) as fd:
             # check for cached result
-            cache_key = self._document_symbols_cache_key(relative_file_path)
+            cache_key = relative_file_path
             response = get_cached_raw_document_symbols(cache_key, fd)
             if response is not None:
                 return response
@@ -2080,9 +2081,10 @@ class SolidLanguageServer(ABC):
             where the parent attribute will be the file symbol which in turn may have a package symbol as parent.
             If you need a symbol tree that contains file symbols as well, you should use `request_full_symbol_tree` instead.
         """
+        relative_file_path = self._document_symbols_cache_key(relative_file_path)
         with self._open_file_context(relative_file_path, file_buffer, open_in_ls=False) as file_data:
             # check if the desired result is cached
-            cache_key = self._document_symbols_cache_key(relative_file_path)
+            cache_key = relative_file_path
             file_hash_and_result = self._document_symbols_cache.get(cache_key)
             if file_hash_and_result is None:
                 log.debug("No cache hit for document symbols in %s", relative_file_path)
