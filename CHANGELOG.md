@@ -3,6 +3,10 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Fix: on Windows, the same file queried with forward-slash and backslash relative paths (e.g.
+    `matlab/src/+aa/db.m` vs `matlab\src\+aa\db.m`) stored duplicate document-symbol cache entries
+    and repeated didOpen/didClose cycles; cache keys are now normalized (#2337). The on-disk symbol
+    caches are invalidated by the key-format change.
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)
