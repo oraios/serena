@@ -1,17 +1,19 @@
-r"""Document-symbol caches must key by the normalized relative path.
+"""Keep transport document identity separate from caller-spelled symbol locations."""
 
-On Windows the same file can be queried as `matlab/src/+aa/db.m` and as
-`matlab\\src\\+aa\\db.m`; keying the caches by the verbatim string stores two
-entries for one file and re-sends didOpen/documentSymbol/didClose per lookup.
-"""
-
-from contextlib import contextmanager
+import os
+from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
-from solidlsp.ls import DocumentSymbols, SolidLanguageServer
+import pytest
+
+from solidlsp.ls import SolidLanguageServer
+from solidlsp.ls_process import LanguageServerInterface
 
 FORWARD = "matlab/src/+aa/db.m"
 BACKWARD = "matlab\\src\\+aa\\db.m"
+RANGE = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}
 
 
 class _BareServer(SolidLanguageServer):
@@ -22,52 +24,98 @@ class _BareServer(SolidLanguageServer):
         raise NotImplementedError
 
 
-def _bare_server() -> _BareServer:
-    server = object.__new__(_BareServer)
-    server._raw_document_symbols_cache = {}
-    server._raw_document_symbols_cache_is_modified = False
-    server._document_symbols_cache = {}
-    server._document_symbols_cache_is_modified = False
-    fake_fd = SimpleNamespace(content_hash="abc123")
+def _server(tmp_path: Path, fixtures: dict, windows_paths: bool = False):
+    ls = object.__new__(_BareServer)
+    ls.repository_root_path = str(tmp_path)
+    ls._encoding = "utf-8"
+    ls.language_id = "matlab"
+    ls.server_started = True
+    ls.open_file_buffers = {}
+    ls._raw_document_symbols_cache = {}
+    ls._raw_document_symbols_cache_is_modified = False
+    ls._document_symbols_cache = {}
+    ls._document_symbols_cache_is_modified = False
+    events = []
+    responses = []
 
-    @contextmanager
-    def fake_open_context(relative_file_path, file_buffer=None, open_in_ls=True):
-        yield fake_fd
+    def record_event(kind, params):
+        uri = params["textDocument"]["uri"]
+        events.append((kind, uri))
+        if kind == "symbols":
+            response = deepcopy(fixtures[uri])
+            responses.append(response)
+            return response
+        return None
 
-    server._open_file_context = fake_open_context  # type: ignore[method-assign]
-    return server
+    ls.server = cast(
+        LanguageServerInterface,
+        SimpleNamespace(
+            notify=SimpleNamespace(
+                did_open_text_document=lambda params: record_event("open", params),
+                did_close_text_document=lambda params: record_event("close", params),
+            ),
+            send=SimpleNamespace(document_symbol=lambda params: record_event("symbols", params)),
+        ),
+    )
+
+    if windows_paths and os.name != "nt":
+        # emulate Windows separator aliases at the filesystem boundary on POSIX runners
+        open_file = ls.open_file
+        resolve_uri = ls._resolve_file_uri
+        ls.open_file = lambda path, open_in_ls=True: open_file(path.replace("\\", "/"), open_in_ls)
+        ls._resolve_file_uri = lambda path: resolve_uri(path.replace("\\", "/"))
+
+    return ls, events, responses
 
 
-def test_raw_document_symbols_cache_unifies_path_separators() -> None:
-    server = _bare_server()
-    calls: list[str] = []
+@pytest.mark.parametrize("first,second", [(FORWARD, BACKWARD), (BACKWARD, FORWARD)])
+@pytest.mark.parametrize("hierarchical", [False, True])
+def test_symbol_queries_reuse_the_transport_but_preserve_each_relative_path(
+    tmp_path: Path, first: str, second: str, hierarchical: bool
+) -> None:
+    source = tmp_path / FORWARD
+    source.parent.mkdir(parents=True)
+    source.write_text("function x()\n", encoding="utf-8")
+    uri = source.as_uri()
+    if hierarchical:
+        root = {
+            "name": "root",
+            "kind": 12,
+            "range": RANGE,
+            "selectionRange": RANGE,
+            "children": [{"name": "child", "kind": 13, "range": RANGE, "selectionRange": RANGE}],
+        }
+    else:
+        root = {"name": "root", "kind": 12, "location": {"uri": uri, "range": RANGE}}
 
-    def fake_request(relative_file_path, file_data=None):
-        calls.append(relative_file_path)
-        return ["symbol"]
+    raw_response = [root]
+    ls, events, responses = _server(tmp_path, {uri: raw_response}, windows_paths=True)
+    a = ls.request_document_symbols(first)
+    b = ls.request_document_symbols(second)
 
-    server._request_raw_document_symbols = fake_request  # type: ignore[method-assign]
-
-    first = server._get_raw_document_symbols(FORWARD, None)
-    second = server._get_raw_document_symbols(BACKWARD, None)
-
-    assert first == ["symbol"]
-    assert second == first
-    assert len(calls) == 1
+    assert [s["location"]["relativePath"] for s in a.iter_symbols()] == [first] * (2 if hierarchical else 1)
+    assert [s["location"]["relativePath"] for s in b.iter_symbols()] == [second] * (2 if hierarchical else 1)
+    assert ls.request_document_symbols(first) is a
+    assert ls.request_document_symbols(second) is b
+    assert events == [("open", uri), ("symbols", uri), ("close", uri)]
+    assert responses == [raw_response]
 
 
-def test_document_symbols_cache_unifies_path_separators() -> None:
-    server = _bare_server()
-    calls: list[str] = []
+@pytest.mark.skipif(os.name == "nt", reason="backslash is a path separator on Windows")
+def test_backslash_in_a_posix_filename_does_not_alias_another_file(tmp_path: Path) -> None:
+    nested = tmp_path / FORWARD
+    literal = tmp_path / BACKWARD
+    nested.parent.mkdir(parents=True)
+    for source in (nested, literal):
+        source.write_text("function x()\n", encoding="utf-8")
+    ls, events, _ = _server(
+        tmp_path,
+        {
+            nested.as_uri(): [{"name": "nested", "kind": 12, "range": RANGE, "selectionRange": RANGE}],
+            literal.as_uri(): [{"name": "literal", "kind": 12, "range": RANGE, "selectionRange": RANGE}],
+        },
+    )
 
-    def fake_build(relative_file_path, file_buffer=None):
-        calls.append(relative_file_path)
-        return DocumentSymbols(root_symbols=[object()])  # type: ignore[list-item]
-
-    server._build_document_symbols_from_raw_symbols = fake_build  # type: ignore[method-assign]
-
-    first = server.request_document_symbols(FORWARD)
-    second = server.request_document_symbols(BACKWARD)
-
-    assert second is first
-    assert len(calls) == 1
+    assert ls.request_document_symbols(FORWARD).root_symbols[0]["name"] == "nested"
+    assert ls.request_document_symbols(BACKWARD).root_symbols[0]["name"] == "literal"
+    assert [uri for kind, uri in events if kind == "symbols"] == [nested.as_uri(), literal.as_uri()]

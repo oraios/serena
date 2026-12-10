@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterator, Sequence
 from contextlib import contextmanager
-from copy import copy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from time import monotonic, perf_counter, sleep
@@ -356,7 +356,7 @@ class SolidLanguageServer(ABC):
     """
 
     CACHE_FOLDER_NAME = "cache"
-    RAW_DOCUMENT_SYMBOLS_CACHE_VERSION = 2
+    RAW_DOCUMENT_SYMBOLS_CACHE_VERSION = 3
     """
     global version identifier for raw symbol caches; an LS-specific version is defined separately and combined with this.
     This should be incremented whenever there is a change in the way raw document symbols are stored.
@@ -364,7 +364,7 @@ class SolidLanguageServer(ABC):
     the LS-specific version should be incremented instead.
     """
     RAW_DOCUMENT_SYMBOL_CACHE_FILENAME = "raw_document_symbols.pkl"
-    DOCUMENT_SYMBOL_CACHE_VERSION = 6
+    DOCUMENT_SYMBOL_CACHE_VERSION = 7
     """
     defines the version of the high-level document symbol format.
     This should be incremented whenever there is a change in the way document symbols are stored.
@@ -1968,13 +1968,6 @@ class SolidLanguageServer(ABC):
 
             return [json.loads(json_repr) for json_repr in set(json.dumps(item, sort_keys=True) for item in completions_list)]
 
-    @staticmethod
-    def _symbol_cache_key(relative_file_path: str) -> str:
-        # Callers on Windows mix separators for the same file (e.g.
-        # "matlab/src/+aa/db.m" vs "matlab\\src\\+aa\\db.m"), which would
-        # otherwise store duplicate cache entries and repeat didOpen cycles.
-        return os.path.normpath(relative_file_path.replace("\\", "/"))
-
     def _get_raw_document_symbols(
         self, relative_file_path: str, file_data: LSPFileBuffer | None
     ) -> list[SymbolInformation] | list[DocumentSymbol] | None:
@@ -2004,8 +1997,8 @@ class SolidLanguageServer(ABC):
             return None
 
         with self._open_file_context(relative_file_path, file_buffer=file_data, open_in_ls=False) as fd:
-            # check for cached result
-            cache_key = self._symbol_cache_key(relative_file_path)
+            # use the same document identity as the language-server transport
+            cache_key = fd.uri
             response = get_cached_raw_document_symbols(cache_key, fd)
             if response is not None:
                 return response
@@ -2083,8 +2076,8 @@ class SolidLanguageServer(ABC):
             If you need a symbol tree that contains file symbols as well, you should use `request_full_symbol_tree` instead.
         """
         with self._open_file_context(relative_file_path, file_buffer, open_in_ls=False) as file_data:
-            # check if the desired result is cached
-            cache_key = self._symbol_cache_key(relative_file_path)
+            # keep the caller's spelling because the converted locations carry that path
+            cache_key = relative_file_path
             file_hash_and_result = self._document_symbols_cache.get(cache_key)
             if file_hash_and_result is None:
                 log.debug("No cache hit for document symbols in %s", relative_file_path)
@@ -2136,16 +2129,16 @@ class SolidLanguageServer(ABC):
 
         body_factory = SymbolBodyFactory(file_buffer)
 
-        def convert_to_unified_symbol(original_symbol_dict: RawDocumentSymbol) -> ls_types.UnifiedSymbolInformation:
+        def convert_to_unified_symbol(symbol_dict: RawDocumentSymbol) -> ls_types.UnifiedSymbolInformation:
             """
             Converts the given symbol dictionary to the unified representation, ensuring
             that all required fields are present (except 'children' which is handled separately).
 
-            :param original_symbol_dict: the item to augment
-            :return: the augmented item (new object)
+            :param symbol_dict: a private symbol dictionary to augment
+            :return: the augmented item
             """
             # noinspection PyInvalidCast
-            item = cast(ls_types.UnifiedSymbolInformation, dict(original_symbol_dict))
+            item = cast(ls_types.UnifiedSymbolInformation, symbol_dict)
             absolute_path = os.path.join(self.repository_root_path, relative_file_path)
 
             # handle missing location and path entries
@@ -2209,7 +2202,8 @@ class SolidLanguageServer(ABC):
                 unified_symbols.append(usymbol)
             return unified_symbols
 
-        unified_root_symbols = convert_symbols_with_common_parent(root_symbols, None)
+        # conversion mutates symbols and locations; aliases share only the raw response
+        unified_root_symbols = convert_symbols_with_common_parent(deepcopy(root_symbols), None)
         document_symbols = DocumentSymbols(unified_root_symbols)
 
         return document_symbols
