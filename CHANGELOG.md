@@ -45,6 +45,12 @@ Status of the `main` branch. Changes prior to the next official version change w
     if the IDE's plugin server is not reachable.
 
 * Language Servers:
+  - AL: Fix `find_declaration`, which never found a declaration, since `al/gotodefinition` was sent with
+    parameters the AL Language Server does not accept
+  - AL: Fix `get_diagnostics_for_file`, which hung until the tool timeout, since the AL Language Server does
+    not answer pull diagnostics requests; the diagnostics it publishes are now returned
+  - AL: Fix `safe_delete_symbol`, which refused to delete any symbol, since the AL Language Server
+    returns a symbol's declaration among its references
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
     include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape

@@ -21,8 +21,8 @@ from solidlsp.language_servers.common import quote_windows_path
 from solidlsp.ls import DocumentSymbols, LSPFileBuffer, RawDocumentSymbol, SolidLanguageServer
 from solidlsp.ls_config import LanguageServerConfig, LanguageServerId
 from solidlsp.ls_types import SymbolKind, UnifiedSymbolInformation
-from solidlsp.ls_utils import FileUtils
-from solidlsp.lsp_protocol_handler.lsp_types import Definition, DefinitionParams, LocationLink
+from solidlsp.ls_utils import FileUtils, PathUtils
+from solidlsp.lsp_protocol_handler.lsp_types import Definition, DefinitionParams, Location, LocationLink
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
 from solidlsp.settings import SolidLSPSettings
 
@@ -888,8 +888,11 @@ class ALLanguageServer(SolidLanguageServer):
 
         If the custom command fails, we fall back to the standard LSP method.
         """
-        # Convert standard params to AL format (same structure, different method)
-        al_params = {"textDocument": definition_params["textDocument"], "position": definition_params["position"]}
+        # AL expects the position nested under 'textDocumentPositionParams' (as sent by the AL VS Code extension);
+        # with the flat LSP structure, the server returns None.
+        al_params = {
+            "textDocumentPositionParams": {"textDocument": definition_params["textDocument"], "position": definition_params["position"]}
+        }
 
         try:
             # Use custom AL command instead of standard LSP
@@ -900,6 +903,37 @@ class ALLanguageServer(SolidLanguageServer):
             log.warning(f"Failed to use al/gotodefinition, falling back to standard: {e}")
             # Fallback to standard LSP method if custom command fails
             return super()._send_definition_request(definition_params)
+
+    @override
+    def _send_references_request(self, relative_file_path: str, line: int, column: int) -> list[Location] | None:
+        """
+        Removes the location at the queried position from the references.
+
+        The AL Language Server ignores ``includeDeclaration: false`` and always returns the declaration
+        itself, which would, for instance, make every symbol appear referenced to safe_delete_symbol.
+        """
+        uri = self._resolve_file_uri(relative_file_path)
+        locations = super()._send_references_request(relative_file_path, line, column)
+        if locations is None:
+            return None
+        return [location for location in locations if not self._is_location_at_position(location, uri, line, column)]
+
+    @staticmethod
+    def _is_location_at_position(location: Location, uri: str, line: int, column: int) -> bool:
+        """
+        :return: whether the location lies in the file with the given URI and its range contains the given position
+        """
+        if os.path.normcase(PathUtils.uri_to_path(location["uri"])) != os.path.normcase(PathUtils.uri_to_path(uri)):
+            return False
+        start, end = location["range"]["start"], location["range"]["end"]
+        return (start["line"], start["character"]) <= (line, column) <= (end["line"], end["character"])
+
+    @override
+    def _supports_pull_diagnostics(self) -> bool:
+        # The AL Language Server does not answer `textDocument/diagnostic` (LSP 3.17 pull diagnostics):
+        # the request hangs until the timeout. Opt out and rely on `textDocument/publishDiagnostics` (push),
+        # which the base class stores via `_observe_server_notification`.
+        return False
 
     def check_project_loaded(self) -> bool:
         """
