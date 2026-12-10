@@ -112,6 +112,14 @@ class MatlabLanguageServer(SolidLanguageServer):
         self.server_ready = threading.Event()
         self.initialize_searcher_command_available = threading.Event()
 
+    def _supports_pull_diagnostics(self) -> bool:
+        # The MathWorks MATLAB language server advertises no `diagnosticProvider` and answers
+        # `textDocument/diagnostic` with -32601 (method not found), so skip the pull request and go
+        # straight to the published diagnostics. `_accept_published_diagnostics` stays as it is: the
+        # server publishes an unversioned empty clear on `didClose`, which can arrive after the next
+        # `didOpen`, and accepting it would report a dirty file as clean.
+        return False
+
     def _create_dependency_provider(self) -> LanguageServerDependencyProvider:
         return self.DependencyProvider(self._custom_settings, self._ls_resources_dir)
 
