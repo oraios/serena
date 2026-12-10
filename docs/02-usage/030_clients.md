@@ -901,12 +901,13 @@ ZCode supports lifecycle hooks with the same event names as Claude Code (`Sessio
 
 ## OpenCode (CLI and Desktop)
 
-Use the same project configuration in the OpenCode CLI and Desktop app. Start the CLI in your
-repository or open that repository in Desktop.
+The OpenCode CLI and Desktop app use the same configuration. Start the CLI in your repository
+or open that repository in Desktop.
 
-Install a [version of Serena](010_installation) that includes the `opencode` context.
-In your repository root, add the following to `opencode.json` (or merge it into your existing
-`opencode.json` or `opencode.jsonc`):
+Add the Serena entry below to your [OpenCode configuration](https://opencode.ai/docs/config/#locations).
+
+- For one project, use `opencode.json` or `opencode.jsonc` in the repository root.
+- For all your projects, use `~/.config/opencode/opencode.json` or `~/.config/opencode/opencode.jsonc`.
 
 ```json
 {
@@ -920,7 +921,6 @@ In your repository root, add the following to `opencode.json` (or merge it into 
           "serena",
           "start-mcp-server",
           "--context", "opencode",
-          "--agent-interface", "tools",
           "--project-from-cwd"
         ]
       }
@@ -933,8 +933,10 @@ For OpenCode v1, place the `serena` entry directly under `mcp` and omit `codemod
 See the [OpenCode MCP documentation](https://opencode.ai/docs/mcp-servers/) for configuration details.
 
 OpenCode starts Serena over stdio from the workspace directory. The `--project-from-cwd` flag activates
-the repository, and the `opencode` context keeps Serena's semantic navigation and symbol-level editing
-tools available alongside OpenCode's built-in file, text search, and shell tools.
+the current repository with either configuration location. Serena uses the agent interface selected in its
+configuration. In tools mode, the `opencode` context keeps Serena's semantic navigation and symbol-level
+editing tools available alongside OpenCode's built-in file, text search, and shell tools. In REPL mode,
+Serena's file and search functions remain available for scripts.
 
 If OpenCode cannot find `serena` on its PATH, use the absolute path to the executable as the first
 item in `command`. This can be necessary when launching Desktop from the operating system.
