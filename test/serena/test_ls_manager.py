@@ -184,6 +184,58 @@ def test_restart_saves_the_cache_of_the_replaced_server() -> None:
     assert replaced_server.cache_saves == 2
 
 
+def _wait_until(condition, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
+
+
+@pytest.fixture
+def idle_shutdown_manager(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(LanguageServerManager, "_IDLE_CHECK_INTERVAL", 0.05)
+    factory = _CacheSavingLanguageServerFactory()
+    manager = LanguageServerManager.from_languages(
+        [LanguageServerId("python")], factory, project=_ProjectWithoutFiles(), idle_shutdown_timeout=0.3
+    )
+    yield manager, factory
+    manager.stop_all()
+
+
+def test_idle_language_server_is_stopped_with_its_cache_saved_and_restarted_on_next_use(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+    idle_server = factory.created[0]
+
+    assert _wait_until(lambda: not idle_server.is_running())
+    assert idle_server.cache_saves == 1
+
+    restarted = manager.get_language_server("main.py")
+    assert restarted is not idle_server
+    assert restarted.is_running()
+
+
+def test_language_server_in_use_is_not_stopped(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+
+    for _ in range(20):
+        manager.get_language_server("main.py")
+        time.sleep(0.05)
+
+    assert len(factory.created) == 1
+    assert factory.created[0].is_running()
+
+
+def test_saving_caches_does_not_restart_an_idle_stopped_language_server(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+    assert _wait_until(lambda: not factory.created[0].is_running())
+
+    manager.save_all_caches()
+
+    assert len(factory.created) == 1
+
+
 @dataclass
 class _ManagerWithExitedServer:
     """A manager whose single language server is no longer running but still has a live process."""
