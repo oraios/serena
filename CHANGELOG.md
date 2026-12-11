@@ -39,6 +39,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     language servers are stopped or restarted
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
+  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
+    associated `project.yml` is present. 
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh

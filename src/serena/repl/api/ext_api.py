@@ -24,14 +24,14 @@ class ExternalProjectContextManager:
     executed in the project's server. Contexts cannot be nested.
     """
 
-    def __init__(self, agent: "SerenaAgent", project_name: str, read_only: bool) -> None:
+    def __init__(self, agent: "SerenaAgent", project_name_or_root: str, read_only: bool) -> None:
         """
         :param agent: the agent
-        :param project_name: the name (or root path) of the registered external project
+        :param project_name_or_root: the name (or root path) of the registered external project
         :param read_only: whether the context is read-only
         """
         self._agent = agent
-        self._project_name = project_name
+        self._project_name_or_root = project_name_or_root
         self._active_project_context = None
         self._read_only = read_only
 
@@ -41,9 +41,9 @@ class ExternalProjectContextManager:
             raise ValueError("External project contexts cannot be nested")
 
         # temporarily activate the external project
-        registered_project = self._agent.serena_config.get_registered_project(self._project_name)
+        registered_project = self._agent.serena_config.get_registered_project(self._project_name_or_root, autoregister=True)
         if registered_project is None:
-            raise ValueError(f"Project '{self._project_name}' is not registered and cannot be queried")
+            raise ValueError(f"Project '{self._project_name_or_root}' is not registered and cannot be queried")
         project = registered_project.get_project_instance(self._agent.serena_config)
         self._active_project_context = self._agent.active_project_context(project)
         self._active_project_context.__enter__()
