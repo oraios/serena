@@ -729,9 +729,11 @@ class LspApi(FacadeApi):
         :return: the grouped diagnostics for the requested file.
         """
         self._get_project().validate_relative_path(relative_path)
-        self._get_project().ls_sync_file_system_changes()
-
         symbol_retriever = self._create_symbol_retriever()
+        if not symbol_retriever.can_analyze_file(relative_path):
+            raise ValueError(f"No configured language server supports this file: {relative_path}")
+
+        self._get_project().ls_sync_file_system_changes()
         diagnostics = symbol_retriever.get_file_diagnostics(
             relative_file_path=relative_path, start_line=start_line, end_line=end_line, min_severity=min_severity
         )
