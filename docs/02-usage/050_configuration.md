@@ -48,6 +48,7 @@ Some of the configurable settings include:
   * global ignore rules for project files and folders
   * logging settings
   * the set of trusted project paths
+  * the idle time after which unused language servers are stopped to free memory (`ls_idle_timeout`)
   * advanced settings specific to individual language servers (see [below](ls-specific-settings))
   * priorities of language servers, which affect auto-detection 
 

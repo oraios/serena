@@ -717,7 +717,9 @@ class Project(ToStringMixin):
                 trace_lsp_communication=self.serena_config.trace_lsp_communication,
                 is_project_trusted=is_trusted,
             )
-            self.language_server_manager = LanguageServerManager.from_languages(self.project_config.language_servers, factory, self)
+            self.language_server_manager = LanguageServerManager.from_languages(
+                self.project_config.language_servers, factory, self, idle_shutdown_timeout=self.serena_config.ls_idle_timeout
+            )
             return self.language_server_manager
         except Exception as e:
             self._language_server_manager_init_error = e

@@ -826,6 +826,11 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
     """
     timeout for tool calls in seconds; if a tool takes longer than this, it is aborted and an error is returned.
     """
+    ls_idle_timeout: float | None = None
+    """
+    the time, in seconds, after which a language server that has not been used is stopped to free its resources;
+    it is restarted when it is next needed. If None, language servers are never stopped for being idle.
+    """
 
     token_count_estimator: str = RegisteredTokenCountEstimator.CHAR_COUNT.name
     """Only relevant if `record_tool_usage` is True; the name of the token count estimator to use for tool usage statistics.
