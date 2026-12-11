@@ -101,6 +101,11 @@ Status of the `main` branch. Changes prior to the next official version change w
     appearance like other menu bar icons (#2263)
   - Fix: on macOS, the tray icon was blurry on Retina displays
 
+* Hooks:
+  - Fix: on Windows with a legacy ANSI code page (e.g. cp932), non-ASCII characters in the payload sent by the
+    client could break the JSON, so the hook failed and the tool call was rejected. The payload is now always
+    read as UTF-8 (#2303)
+
 # v2.1.0 (2026-10-19)
 
 * General:
