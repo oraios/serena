@@ -47,7 +47,12 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Language Servers:
   - Fix: concurrent Kotlin language servers (e.g. Kotlin LSP 271) now keep their index inside their own project
     cache directory (so the index may be rebuilt once), avoiding index lock errors (#2266)
+  - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
+  - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
+    include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
+    shown removed it, and the tool still returned `OK`. Expressions that merely end before a binding's `;`
+    (e.g. the lambda in `f = x: x;`) no longer take the semicolon either.
   - Fix: detect Elixir installed via a Windows batch launcher
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the
@@ -158,6 +163,13 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Source files now carry `SPDX-License-Identifier` headers
   - Contributions require acceptance of the new Contributor License Agreement (`CLA.md`), enforced via CLA assistant;
     see `CONTRIBUTING.md`
+* Tools:
+  - `find_implementations` on a class or interface for which the server reports no implementations now returns
+    its direct subtypes from the server's type hierarchy (`textDocument/prepareTypeHierarchy` +
+    `typeHierarchy/subtypes`), instead of `[]` — pyright and pyrefly answer `textDocument/implementation` for
+    methods only.
+  - Add `find_type_hierarchy` (optional tool): the direct subtypes or supertypes of a class/interface over the
+    language server's type hierarchy, one level per call.
 
 * General:
   - **Introducing the Serena REPL**:   
@@ -363,6 +375,14 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Bump the bundled pyrefly to 1.2.0: 1.1.1 advertises `workspace/willRenameFiles` but answers it with `null`;
     1.2.0 answers with the import edits (measured on the Python test repo: the two absolute importers of a
     renamed module; a relative import of it, `from .models import`, is not rewritten by either)
+  - The Python servers (pyright, basedpyright, ty, pyrefly) and the TypeScript server advertise the
+    `textDocument.typeHierarchy` client capability.
+  - Extensionless scripts are routed to their language by the shebang line (`#!/usr/bin/env python3`,
+    `#!/bin/bash`, ...): `FilenameMatcher.is_relevant_file(path)` sniffs an existing file without an extension for
+    the interpreters a language declares (Python, Bash, Ruby, Perl), and the places that hold a path — the source
+    file gathering, the ignore checks, the language detection — ask it, so `dev`- and `bin/`-style scripts are
+    seen by the symbol index and the tools instead of being invisible. `is_relevant_filename` keeps its contract:
+    decided by the name alone, no file is read.
   - Fix: TypeScript and VTS now disable automatic type acquisition as intended, while VTS
     preserves explicit user settings across initialization and configuration requests (#1989)
     VTS initialization options now override defaults per top-level key rather than replacing the

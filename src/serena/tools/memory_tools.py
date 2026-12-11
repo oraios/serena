@@ -115,6 +115,8 @@ class EditMemoryTool(Tool, ToolMarkerCanEdit, MemoryApiMixin):
             If `mode` is "regex", this string will be treated as a regular expression (syntax of Python's `re` module,
             with the MULTILINE and DOTALL flags enabled).
         :param repl: the replacement string (verbatim).
+            If mode is "regex", the string can contain backreferences to matched groups in the needle regex,
+            specified using the syntax $!1, $!2, etc. for groups 1, 2, etc.
         :param mode: either "literal" or "regex", specifying how the `needle` parameter is to be interpreted.
         :param allow_multiple_occurrences: whether to allow matching and replacing multiple occurrences.
             If false and multiple occurrences are found, an error will be returned.
