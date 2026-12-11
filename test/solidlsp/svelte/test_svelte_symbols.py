@@ -14,9 +14,9 @@ tools, complementing the lower-level checks in ``test_svelte_basic.py``.
 import os
 
 import pytest
+
 from serena.project import Project
 from serena.symbol import LanguageServerSymbolRetriever
-
 from solidlsp.ls_config import LanguageServerId
 from solidlsp.ls_types import SymbolKind
 

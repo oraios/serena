@@ -639,8 +639,8 @@ class SvelteLanguageServer(SolidLanguageServer):
         self._stop_typescript_server()
         super().stop(shutdown_timeout)
 
-    @override
     @contextmanager
+    @override(check_signature=False)
     def open_file(self, relative_file_path: str, open_in_ls: bool = True) -> Iterator[LSPFileBuffer]:
         """Read TS/JS buffers locally without opening them in the Svelte language server."""
         with super().open_file(relative_file_path, open_in_ls=open_in_ls and not _is_ts_file(relative_file_path)) as buffer:
