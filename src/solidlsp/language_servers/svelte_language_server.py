@@ -10,6 +10,8 @@ import logging
 import os
 import pathlib
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
 from overrides import override
@@ -636,6 +638,13 @@ class SvelteLanguageServer(SolidLanguageServer):
     def stop(self, shutdown_timeout: float = 5.0) -> None:
         self._stop_typescript_server()
         super().stop(shutdown_timeout)
+
+    @override
+    @contextmanager
+    def open_file(self, relative_file_path: str, open_in_ls: bool = True) -> Iterator[LSPFileBuffer]:
+        """Read TS/JS buffers locally without opening them in the Svelte language server."""
+        with super().open_file(relative_file_path, open_in_ls=open_in_ls and not _is_ts_file(relative_file_path)) as buffer:
+            yield buffer
 
     @override
     def request_references(self, relative_file_path: str, line: int, column: int) -> list[ls_types.Location]:
