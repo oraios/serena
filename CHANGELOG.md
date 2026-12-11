@@ -42,6 +42,10 @@ Status of the `main` branch. Changes prior to the next official version change w
   - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
     associated `project.yml` is present. 
 
+* Security:
+  - Update pinned runtime and development dependencies with current security fixes.
+  - Fix excessive CPU use when parsing malformed trace context in MCP requests.
+
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
