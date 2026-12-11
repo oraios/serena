@@ -517,6 +517,11 @@ class StdioLanguageServer(LanguageServerInterface):
         self._process: ManagedSubprocess[bytes] | None = None
         self._start_independent_lsp_process = start_independent_lsp_process
         self._stdin_lock = threading.Lock()
+        self._stdout_reader_thread: threading.Thread | None = None
+        self._stdout_reader_outbox: Queue[tuple[IO[bytes], tuple[bytes, bytes]] | None] = Queue()
+        """
+        messages sent from the stdout reader thread, which are written to stdin by a dedicated thread
+        """
 
     def is_running(self) -> bool:
         return self._process is not None and self._process.poll() is None
@@ -537,12 +542,20 @@ class StdioLanguageServer(LanguageServerInterface):
             error_message = stderr_data.decode("utf-8", errors="replace")
             raise RuntimeError(f"Process terminated immediately with code {process.returncode}. Error: {error_message}")
 
-        # start threads to read stdout and stderr of the process
+        # start threads to read stdout and stderr of the process and to write the stdout reader's messages
+        self._stdout_reader_outbox = Queue()
         threading.Thread(
+            target=self._write_stdout_reader_outbox,
+            args=(self._stdout_reader_outbox,),
+            name=f"LSP-stdin-writer:{self.ls_id.get_key()}",
+            daemon=True,
+        ).start()
+        self._stdout_reader_thread = threading.Thread(
             target=self._read_ls_process_stdout,
             name=f"LSP-stdout-reader:{self.ls_id.get_key()}",
             daemon=True,
-        ).start()
+        )
+        self._stdout_reader_thread.start()
         threading.Thread(
             target=self._read_ls_process_stderr,
             name=f"LSP-stderr-reader:{self.ls_id.get_key()}",
@@ -567,6 +580,7 @@ class StdioLanguageServer(LanguageServerInterface):
             self._process.terminate(timeout=timeout)
         finally:
             self._process = None
+            self._stdout_reader_outbox.put(None)
 
     @staticmethod
     def _safely_close_pipe(pipe: IO[AnyStr] | None) -> None:
@@ -670,6 +684,22 @@ class StdioLanguageServer(LanguageServerInterface):
         self._trace("solidlsp", "ls", payload)
         msg = create_message(payload)
 
+        # the stdout reader must never wait for stdin: a server blocked on writing to its stdout does not
+        # read its stdin, so a pending write from another thread would never complete
+        if threading.current_thread() is self._stdout_reader_thread:
+            self._stdout_reader_outbox.put((stdin, msg))
+            return
+
+        self._write_message(stdin, msg)
+
+    def _write_stdout_reader_outbox(self, outbox: Queue[tuple[IO[bytes], tuple[bytes, bytes]] | None]) -> None:
+        """
+        Writes the messages sent from the stdout reader thread to stdin, until the server is stopped.
+        """
+        while (item := outbox.get()) is not None:
+            self._write_message(*item)
+
+    def _write_message(self, stdin: IO[bytes], msg: tuple[bytes, bytes]) -> None:
         # Use lock to prevent concurrent writes to stdin that cause buffer corruption
         with self._stdin_lock:
             try:

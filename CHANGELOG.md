@@ -48,6 +48,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 
 * Language Servers:
   - Fix: skip directories when discovering Astro source files (#2314)
+  - Fix: a language server could deadlock, making every later call to it time out, when a message larger than
+    the pipe buffer (e.g. opening a large file) was written to it while it sent a request to Serena (#2329)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
     include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
