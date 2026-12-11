@@ -49,6 +49,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Language Servers:
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
+  - Fix: MATLAB diagnostics no longer send a `textDocument/diagnostic` pull request, which the MathWorks
+    language server rejects with -32601 before Serena falls back to published diagnostics (#2339)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
     include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
     shown removed it, and the tool still returned `OK`. Expressions that merely end before a binding's `;`
