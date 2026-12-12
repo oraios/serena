@@ -687,10 +687,11 @@ class PostToolUseResetSymbolicToolCounterHook(Hook):
 class SessionStartActivateProjectHook(Hook):
     def execute(self) -> None:
         message = (
-            "**IMPORTANT**: If the current directory is a coding project you are working on:"
-            " 1. activate it using Serena's activate_project tool unless already done. "
-            " 2. if you haven't read Serena Instructions Manual yet, do so. "
-            "Follow this instruction before doing anything else."
+            "**IMPORTANT** If the current directory is a coding project you are working on, "
+            "do the following first for each Serena server you use for this project. "
+            "If its Serena Instructions Manual or session ID is missing from the conversation, "
+            "call initial_instructions if available. "
+            "Activate the current directory only if the server offers activate_project and no project is active."
         )
         result = {
             "hookSpecificOutput": {

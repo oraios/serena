@@ -94,6 +94,10 @@ Status of the `main` branch. Changes prior to the next official version change w
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
 
+* Hooks:
+  - Fix: `serena-hooks activate` prompted agents to call `activate_project` even when the server
+    was already serving a single project and did not offer the tool (#2344)
+
 * Dashboard:
   - Show REPL function usage below tool usage when using the REPL interface, including facade methods
     and `info`, `vars`, `clear`, and `overview`, with separately normalized bar charts.
