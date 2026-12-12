@@ -109,12 +109,29 @@ class ScanResult(NamedTuple):
     files: list[str]
 
 
+def directory_symlink_points_to_ancestor(entry: os.DirEntry, walk_root: str) -> bool:
+    """Whether a directory symlink would revisit a directory on this traversal branch."""
+    root = Path(os.path.abspath(walk_root))
+    try:
+        target = os.stat(entry)
+        for parent in Path(os.path.abspath(entry.path)).parents:
+            if os.path.samestat(target, parent.stat()):
+                return True
+            if parent == root:
+                break
+    except OSError:
+        return False
+    return False
+
+
 def scan_directory(
     path: str,
     recursive: bool = False,
     relative_to: str | None = None,
     is_ignored_dir: Callable[[str], bool] | None = None,
     is_ignored_file: Callable[[str], bool] | None = None,
+    *,
+    _walk_root: str | None = None,
 ) -> ScanResult:
     """
     :param path: the path to scan
@@ -133,6 +150,7 @@ def scan_directory(
     directories = []
 
     abs_path = os.path.abspath(path)
+    walk_root = abs_path if _walk_root is None else _walk_root
     rel_base = os.path.abspath(relative_to) if relative_to else None
 
     try:
@@ -155,6 +173,8 @@ def scan_directory(
                             files.append(result_path)
                     elif entry.is_dir():
                         if not is_ignored_dir(entry_path):
+                            if recursive and entry.is_symlink() and directory_symlink_points_to_ancestor(entry, walk_root):
+                                continue
                             directories.append(result_path)
                             if recursive:
                                 sub_result = scan_directory(
@@ -163,6 +183,7 @@ def scan_directory(
                                     relative_to=relative_to,
                                     is_ignored_dir=is_ignored_dir,
                                     is_ignored_file=is_ignored_file,
+                                    _walk_root=walk_root,
                                 )
                                 files.extend(sub_result.files)
                                 directories.extend(sub_result.directories)
@@ -187,7 +208,14 @@ def dir_entry_from_path(path: str) -> os.DirEntry:
 
 
 def walk_dir_entries(
-    top, topdown=True, onerror=None, followlinks=False, recursive=True, is_ignored_dir: Callable[[os.DirEntry], bool] = lambda x: False
+    top,
+    topdown=True,
+    onerror=None,
+    followlinks=False,
+    recursive=True,
+    is_ignored_dir: Callable[[os.DirEntry], bool] = lambda x: False,
+    *,
+    _walk_root: str | None = None,
 ) -> Iterator[tuple[str, list[os.DirEntry], list[os.DirEntry]]]:
     """
     Variant of os.walk which yields os.DirEntry objects instead of strings.
@@ -195,6 +223,7 @@ def walk_dir_entries(
 
     The directories contained in the result are exactly those that are descended into, i.e. ignored
     directories and (unless `followlinks` is set) symbolic links to directories are not contained.
+    Recursive walks also exclude links that would revisit an ancestor.
 
     :param top: the root directory to start walking from
     :param topdown: if True, yield the directory before its subdirectories; if False, yield the subdirectories before the directory
@@ -205,6 +234,7 @@ def walk_dir_entries(
         the directory should be ignored
     :return: an iterator yielding tuples of (directory path, list of subdirectory entries, list of file entries)
     """
+    walk_root = top if _walk_root is None else _walk_root
     try:
         with os.scandir(top) as it:
             entries = list(it)
@@ -225,6 +255,8 @@ def walk_dir_entries(
         if not is_dir:
             files.append(entry)
         elif (followlinks or not entry.is_symlink()) and not is_ignored_dir(entry):
+            if followlinks and recursive and entry.is_symlink() and directory_symlink_points_to_ancestor(entry, walk_root):
+                continue
             dirs.append(entry)
 
     if topdown:
@@ -232,7 +264,7 @@ def walk_dir_entries(
 
     if recursive:
         for entry in dirs:
-            yield from walk_dir_entries(entry.path, topdown, onerror, followlinks, is_ignored_dir=is_ignored_dir)
+            yield from walk_dir_entries(entry.path, topdown, onerror, followlinks, is_ignored_dir=is_ignored_dir, _walk_root=walk_root)
 
     if not topdown:
         yield top, dirs, files
