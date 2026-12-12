@@ -24,7 +24,13 @@ from syrupy import SnapshotAssertion
 from serena.code_editor import CodeEditor, LanguageServerCodeEditor
 from solidlsp.ls_config import LanguageServerId
 from src.serena.symbol import LanguageServerSymbolRetriever
-from test.conftest import get_repo_path, language_server_tests_enabled, project_with_explicit_ls_context, project_with_ls_context
+from test.conftest import (
+    get_pytest_markers,
+    get_repo_path,
+    language_server_tests_enabled,
+    project_with_explicit_ls_context,
+    project_with_ls_context,
+)
 
 pytestmark = pytest.mark.snapshot
 
@@ -404,8 +410,13 @@ class InsertBeforeDecoratedSymbolTest(InsertInRelToSymbolTest):
         assert "class NewInsertedClass:\n    pass\n\n\n@dataclass\nclass VariableDataclass:" in code_diff.modified_content
 
 
-@pytest.mark.python
-@pytest.mark.parametrize("ls_id", [LanguageServerId.PYTHON, LanguageServerId.PYTHON_JEDI])
+@pytest.mark.parametrize(
+    "ls_id",
+    [
+        pytest.param(ls_id, marks=get_pytest_markers(ls_id), id=ls_id.value)
+        for ls_id in (LanguageServerId.PYTHON, LanguageServerId.PYTHON_JEDI)
+    ],
+)
 def test_insert_python_before_decorated_class(ls_id: LanguageServerId):
     InsertBeforeDecoratedSymbolTest(
         ls_id,
