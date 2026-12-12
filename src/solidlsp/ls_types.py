@@ -5,6 +5,7 @@ Defines wrapper objects around the types returned by LSP to ensure decoupling be
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from enum import Enum, IntEnum
 from typing import TYPE_CHECKING, NotRequired, Union
 
@@ -352,6 +353,14 @@ class Diagnostic(TypedDict):
     """ The code of the diagnostic. """
     source: NotRequired[str]
     """ The source of the diagnostic, e.g. the name of the tool that produced it. """
+
+
+@dataclass
+class FileDiagnostics:
+    """Diagnostics and status messages from an explicit file diagnostics request."""
+
+    diagnostics: list[Diagnostic]
+    supplemental_messages: list[str] = field(default_factory=list)
 
 
 class SignatureHelp(TypedDict):
