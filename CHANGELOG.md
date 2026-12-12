@@ -41,6 +41,7 @@ Status of the `main` branch. Changes prior to the next official version change w
     conversation, although the Serena Instructions Manual was still in context (#2293)
   - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
     associated `project.yml` is present. 
+  - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
