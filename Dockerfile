@@ -73,5 +73,7 @@ RUN . .venv/bin/activate
 RUN uv pip install -r pyproject.toml -e .
 ENV PATH="/workspaces/serena/.venv/bin:${PATH}"
 
-# Entrypoint to ensure environment is activated
-ENTRYPOINT ["/bin/bash", "-c", "source .venv/bin/activate && $0 $@"]
+# Entrypoint to ensure environment is activated.
+# A command given as one string (as in compose.yaml) is split into words; a command given as
+# separate arguments is passed through as-is, so quoted arguments such as `sh -c '...'` survive.
+ENTRYPOINT ["/bin/bash", "-c", "source .venv/bin/activate && if [ $# -eq 0 ]; then exec $0; else exec \"$0\" \"$@\"; fi"]
