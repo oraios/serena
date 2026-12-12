@@ -68,6 +68,8 @@ import os
 import pathlib
 import shutil
 import threading
+from subprocess import TimeoutExpired
+from tempfile import TemporaryDirectory
 
 from overrides import override
 
@@ -81,9 +83,10 @@ from solidlsp.language_servers.vscode_html_language_server import VsCodeHtmlLang
 from solidlsp.ls import LanguageServerDependencyProvider, LSPFileBuffer, SolidLanguageServer
 from solidlsp.ls_config import FilenameMatcher, LanguageServerConfig, LanguageServerId
 from solidlsp.ls_exceptions import SolidLSPException
-from solidlsp.lsp_protocol_handler.lsp_types import DocumentSymbol, SymbolInformation
+from solidlsp.lsp_protocol_handler.lsp_types import DiagnosticSeverity, DocumentSymbol, SymbolInformation
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
 from solidlsp.settings import SolidLSPSettings
+from solidlsp.util.subprocess_util import subprocess_run
 
 log = logging.getLogger(__name__)
 
@@ -227,6 +230,7 @@ class AngularLanguageServer(SolidLanguageServer):
         * ``typescript_language_server_version``: typescript-language-server version
           (default: ``5.1.3``).
         * ``npm_registry``: optional alternative npm registry URL.
+        * ``eslint_config_path``: project-relative ESLint configuration for diagnostics in trusted projects.
     """
 
     NG_SERVER_READY_TIMEOUT = 30.0
@@ -259,6 +263,16 @@ class AngularLanguageServer(SolidLanguageServer):
         self._ts_server_started = False
         self._html_server: VsCodeHtmlLanguageServer | None = None
         self._html_server_started = False
+
+        self._eslint_config_path: pathlib.Path | None = None
+        if config.is_project_trusted:
+            eslint_config = self._custom_settings.get("eslint_config_path")
+            if eslint_config is not None:
+                project_root = pathlib.Path(repository_root_path).resolve()
+                config_path = (project_root / eslint_config).resolve()
+                if not config_path.is_relative_to(project_root):
+                    raise ValueError("Angular eslint_config_path must be inside the project root.")
+                self._eslint_config_path = config_path
 
     @classmethod
     @override
@@ -938,3 +952,87 @@ class AngularLanguageServer(SolidLanguageServer):
         return super().request_text_document_diagnostics(
             relative_file_path, start_line=start_line, end_line=end_line, min_severity=min_severity
         )
+
+    @override
+    def request_file_diagnostics(
+        self,
+        relative_file_path: str,
+        start_line: int = 0,
+        end_line: int = -1,
+        min_severity: int = 4,
+    ) -> ls_types.FileDiagnostics:
+        result = super().request_file_diagnostics(relative_file_path, start_line=start_line, end_line=end_line, min_severity=min_severity)
+        try:
+            eslint_result = self._request_eslint_diagnostics(relative_file_path)
+        except SolidLSPException as exc:
+            result.supplemental_messages.append(str(exc))
+        else:
+            result.diagnostics = result.diagnostics + self._filter_diagnostics(
+                eslint_result.diagnostics, start_line, end_line, min_severity
+            )
+            result.supplemental_messages.extend(eslint_result.supplemental_messages)
+        return result
+
+    def _request_eslint_diagnostics(self, relative_file_path: str) -> ls_types.FileDiagnostics:
+        """Run the project's configured ESLint for a TypeScript file or external template."""
+        config_path = self._eslint_config_path
+        if config_path is None:
+            return ls_types.FileDiagnostics([])
+        config_dir = config_path.parent
+        file_path = pathlib.Path(self.repository_root_path, relative_file_path).resolve()
+        if file_path.suffix.lower() not in {".ts", ".tsx", ".mts", ".cts", ".html"} or not file_path.is_relative_to(config_dir):
+            return ls_types.FileDiagnostics([])
+
+        eslint_cli = pathlib.Path(self.repository_root_path, "node_modules", "eslint", "bin", "eslint.js")
+        node = shutil.which("node")
+        if node is None or not eslint_cli.is_file():
+            raise SolidLSPException("Angular ESLint diagnostics require Node.js and ESLint installed in the project root.")
+
+        # separate structured results from console output produced by the config or plugins
+        try:
+            with TemporaryDirectory(prefix="serena-eslint-") as result_directory:
+                output_file = pathlib.Path(result_directory, "diagnostics.json")
+                command = [
+                    node,
+                    str(eslint_cli),
+                    "--config",
+                    str(config_path),
+                    "--format",
+                    "json",
+                    "--output-file",
+                    str(output_file),
+                    "--",
+                    str(file_path),
+                ]
+                result = subprocess_run(command, cwd=config_dir, encoding="utf-8", timeout=30)
+                console_output = "\n".join(output.strip() for output in (result.stdout, result.stderr) if output.strip())
+                if result.returncode not in (0, 1):
+                    raise SolidLSPException(f"ESLint failed for {relative_file_path} (exit {result.returncode})\n{console_output}")
+                lint_results = json.loads(output_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, TimeoutExpired) as exc:
+            raise SolidLSPException(f"Could not collect ESLint diagnostics for {relative_file_path}: {exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise SolidLSPException(f"ESLint returned invalid JSON for {relative_file_path}: {exc}") from exc
+
+        # eslint locations are one-based; file-level messages may omit the location
+        diagnostics: list[ls_types.Diagnostic] = []
+        uri = file_path.as_uri()
+        for lint_result in lint_results:
+            for finding in lint_result["messages"]:
+                line = finding.get("line", 1)
+                column = finding.get("column", 1)
+                diagnostic: ls_types.Diagnostic = {
+                    "uri": uri,
+                    "source": "eslint",
+                    "severity": DiagnosticSeverity.Error if finding["severity"] == 2 else DiagnosticSeverity.Warning,
+                    "message": finding["message"],
+                    "range": {
+                        "start": {"line": line - 1, "character": column - 1},
+                        "end": {"line": finding.get("endLine", line) - 1, "character": finding.get("endColumn", column) - 1},
+                    },
+                }
+                if finding.get("ruleId") is not None:
+                    diagnostic["code"] = finding["ruleId"]
+                diagnostics.append(diagnostic)
+        supplemental_messages = [f"ESLint console output\n{console_output}"] if console_output else []
+        return ls_types.FileDiagnostics(diagnostics, supplemental_messages)

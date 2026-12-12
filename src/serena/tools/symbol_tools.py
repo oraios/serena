@@ -341,6 +341,8 @@ class GetDiagnosticsForFileTool(Tool, ToolMarkerSymbolicRead, LspApiMixin):
         """
         Gets diagnostics for a file. Diagnostics are grouped as `relative_path -> severity -> name_path -> diagnostics_results`.
         If a diagnostic cannot be mapped to a symbol, it is grouped under the special name path `<file>`.
+        If a supplemental check reports a status message, the result contains the grouped `diagnostics` and
+        `supplemental_messages`.
 
         :param relative_path: the relative path to the file to inspect.
         :param start_line: the first 0-based line to include. Defaults to 0.
