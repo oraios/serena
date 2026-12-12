@@ -3,13 +3,15 @@ Provides Python specific instantiation of the LanguageServer class. Contains var
 """
 # SPDX-License-Identifier: MIT
 
+import ast
 import logging
 import threading
 
 from overrides import override
 
-from solidlsp.ls import SolidLanguageServer
+from solidlsp.ls import LSPFileBuffer, SolidLanguageServer
 from solidlsp.ls_config import LanguageServerConfig
+from solidlsp.lsp_protocol_handler.lsp_types import DocumentSymbol, SymbolInformation
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
 from solidlsp.settings import SolidLSPSettings
 
@@ -31,7 +33,66 @@ class JediServer(SolidLanguageServer):
             ProcessLaunchInfo(cmd="jedi-language-server", cwd=repository_root_path),
             "python",
             solidlsp_settings,
+            # version 2: symbol ranges are extended to include decorators (see _request_raw_document_symbols)
+            cache_version_raw_document_symbols=2,
         )
+
+    @override
+    def _request_raw_document_symbols(
+        self, relative_file_path: str, file_data: LSPFileBuffer | None
+    ) -> list[SymbolInformation] | list[DocumentSymbol] | None:
+        """
+        Override to make the range of a decorated function or class start at its first decorator.
+
+        jedi-language-server starts these ranges at the `def`/`class` line, so the decorators were neither part
+        of the symbol body nor respected by edits relative to the symbol (e.g. `insert_before_symbol` inserted
+        content between the decorators and the definition). Pyright includes the decorators in the range.
+        """
+        with self._open_file_context(relative_file_path, file_buffer=file_data) as fd:
+            symbols = super()._request_raw_document_symbols(relative_file_path, fd)
+            if symbols:
+                self._extend_ranges_to_decorators(symbols, fd.contents)
+            return symbols
+
+    @staticmethod
+    def _extend_ranges_to_decorators(symbols: list[SymbolInformation] | list[DocumentSymbol], source: str) -> None:
+        """
+        Moves the range start of each symbol defined on the line of a decorated function or class
+        to the start of the first decorator line (in place).
+        """
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError):
+            return
+        lines = source.splitlines()
+        # maps the (0-based) line of a decorated definition to the (0-based) line of its first decorator
+        decorator_start_lines: dict[int, int] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and node.decorator_list:
+                decorator_start_lines[node.lineno - 1] = min(d.lineno for d in node.decorator_list) - 1
+
+        def adjust(rng: dict) -> None:
+            start = rng.get("start")
+            if start is None:
+                return
+            decorator_line = decorator_start_lines.get(start.get("line", -1))
+            if decorator_line is None or decorator_line >= len(lines):
+                return
+            decorator_text = lines[decorator_line]
+            start["line"] = decorator_line
+            start["character"] = len(decorator_text) - len(decorator_text.lstrip())
+
+        def visit(symbol: dict) -> None:
+            if "range" in symbol:
+                adjust(symbol["range"])
+            location = symbol.get("location")
+            if location is not None and "range" in location:
+                adjust(location["range"])
+            for child in symbol.get("children") or []:
+                visit(child)
+
+        for symbol in symbols:
+            visit(symbol)  # type: ignore[arg-type]
 
     @override
     def is_ignored_dirname(self, dirname: str) -> bool:

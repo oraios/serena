@@ -24,7 +24,13 @@ from syrupy import SnapshotAssertion
 from serena.code_editor import CodeEditor, LanguageServerCodeEditor
 from solidlsp.ls_config import LanguageServerId
 from src.serena.symbol import LanguageServerSymbolRetriever
-from test.conftest import get_repo_path, language_server_tests_enabled, project_with_ls_context
+from test.conftest import (
+    get_pytest_markers,
+    get_repo_path,
+    language_server_tests_enabled,
+    project_with_explicit_ls_context,
+    project_with_ls_context,
+)
 
 pytestmark = pytest.mark.snapshot
 
@@ -383,6 +389,42 @@ def test_insert_python_class_after(snapshot: SnapshotAssertion):
         NEW_PYTHON_CLASS_WITH_LEADING_NEWLINES,
         mode="after",
     ).run_test(snapshot)
+
+
+class InsertBeforeDecoratedSymbolTest(InsertInRelToSymbolTest):
+    @contextmanager
+    def _setup(self) -> Iterator[LanguageServerSymbolRetriever]:
+        # use the requested backend rather than the one configured in the test repo's project.yml (pyright)
+        temp_dir = Path(tempfile.mkdtemp())
+        self.repo_path = temp_dir / self.original_repo_path.name
+        try:
+            shutil.copytree(self.original_repo_path, self.repo_path)
+            with project_with_explicit_ls_context(self.ls_id, str(self.repo_path)) as project:
+                yield LanguageServerSymbolRetriever(project)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def _test_diff(self, code_diff: CodeDiff, snapshot: SnapshotAssertion | None) -> None:
+        super()._test_diff(code_diff, snapshot)
+        # the inserted class must go above the decorator, so that the decorator stays attached to the original class
+        assert "class NewInsertedClass:\n    pass\n\n\n@dataclass\nclass VariableDataclass:" in code_diff.modified_content
+
+
+@pytest.mark.parametrize(
+    "ls_id",
+    [
+        pytest.param(ls_id, marks=get_pytest_markers(ls_id), id=ls_id.value)
+        for ls_id in (LanguageServerId.PYTHON, LanguageServerId.PYTHON_JEDI)
+    ],
+)
+def test_insert_python_before_decorated_class(ls_id: LanguageServerId):
+    InsertBeforeDecoratedSymbolTest(
+        ls_id,
+        PYTHON_TEST_REL_FILE_PATH,
+        "VariableDataclass",
+        NEW_PYTHON_CLASS_WITH_TRAILING_NEWLINES,
+        mode="before",
+    ).run_test(None)
 
 
 PYTHON_REPLACED_BODY = """def modify_instance_var(self):

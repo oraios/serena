@@ -557,6 +557,8 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
         result.append(LanguageServerId.OCAML)
     if not _is_perl_language_server_available():  # perl ships with the OS; the LS module is the real signal
         result.append(LanguageServerId.PERL)
+    if _sh.which("jedi-language-server") is None:  # not a serena dependency; install with `pip install jedi-language-server`
+        result.append(LanguageServerId.PYTHON_JEDI)
     if _sh.which("deno") is None:  # deno bundles the language server (`deno lsp`); skip where the CLI is absent
         result.append(LanguageServerId.DENO)
 
