@@ -152,14 +152,13 @@ class MemoryManager:
 
     def _resolve_memory_path(self, base_dir: Path, parts: Sequence[str]) -> Path:
         """
-        Builds the ``*.md`` path for ``parts`` under ``base_dir``, creating any parent
-        subdirectories, and guarantees the result stays inside ``base_dir``.
+        Builds the ``*.md`` path for ``parts`` under ``base_dir`` without creating
+        directories on disk, and guarantees the result stays inside ``base_dir``.
 
         The containment check is a defense-in-depth backstop for :meth:`get_memory_file_path`'s
         up-front segment validation: even if a crafted name slipped through, the built path must
         never escape the memories sandbox (which would let an agent read/write/delete arbitrary
-        files). The check runs *before* any directory is created, so a rejected name cannot leave
-        stray directories behind either. It is deliberately *lexical* (``normpath``, no symlink
+        files). It is deliberately *lexical* (``normpath``, no symlink
         resolution): directory symlinks placed inside the memories folder are a supported way to
         share memories (e.g. a monorepo symlinking each submodule's memory dir), and those must
         keep resolving to their targets at I/O time.
@@ -170,7 +169,6 @@ class MemoryManager:
         base_norm = Path(os.path.normpath(base_dir))
         if not Path(os.path.normpath(candidate)).is_relative_to(base_norm):
             raise ValueError(f"Memory name resolves outside the memories directory. Got: {'/'.join(parts)}")
-        subdir.mkdir(parents=True, exist_ok=True)
         return candidate
 
     def get_memory_file_path(self, name: str) -> Path:
@@ -218,6 +216,7 @@ class MemoryManager:
         self._check_not_ignored(name)
         self._check_write_access(name, is_tool_context)
         memory_file_path = self.get_memory_file_path(name)
+        memory_file_path.parent.mkdir(parents=True, exist_ok=True)
         write_file_atomic(str(memory_file_path), content, encoding=self._encoding)
         return f"Memory {name} written."
 

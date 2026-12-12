@@ -882,3 +882,30 @@ class TestRenameMemorySparesReadOnlyMemories:
         assert manager.load_memory("frozen/notes") == "see `mem:auth/signin`"
         assert manager.load_memory("docs") == "first `mem:auth/signin`, then `mem:auth/signin`"
         assert n_updated == 3
+
+
+class TestMissingTopicDoesNotCreateDirectories:
+    """Regression (#2322): failed lookups/mutations on missing nested topics must not create stray directories."""
+
+    def test_missing_nested_project_and_global_lookups_leave_no_directories(self, tmp_path, monkeypatch) -> None:
+        manager = MemoryManager(serena_data_folder=tmp_path)
+        global_dir = tmp_path / "global"
+        global_dir.mkdir()
+        monkeypatch.setattr(manager, "_global_memory_dir", global_dir)
+
+        with pytest.raises(FileNotFoundError):
+            manager.load_memory("ghost/sub/note")
+        assert manager.delete_memory("ghost_del/note", is_tool_context=True) == "Memory ghost_del/note not found."
+        with pytest.raises(FileNotFoundError):
+            manager.move_memory("ghost_src/a", "ghost_dst/b", is_tool_context=True)
+        with pytest.raises(FileNotFoundError):
+            manager.load_memory("global/ghost_global/note")
+
+        assert not (manager._project_memory_dir / "ghost").exists()
+        assert not (manager._project_memory_dir / "ghost_del").exists()
+        assert not (manager._project_memory_dir / "ghost_src").exists()
+        assert not (manager._project_memory_dir / "ghost_dst").exists()
+        assert not (global_dir / "ghost_global").exists()
+
+        manager.save_memory("nested/ok", "hello", is_tool_context=True)
+        assert manager.load_memory("nested/ok") == "hello"
