@@ -5,6 +5,7 @@ import os.path
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -104,9 +105,8 @@ class LanguageServerManager:
             is not supported
         :param project: the project for which the language servers are managed
         :param idle_shutdown_timeout: the time, in seconds, after which a language server that has not been used is stopped
-            (saving its cache); it is restarted when it is next used. Idle time counts from the server's last use or the
-            completion of its last request, whichever is later; a server with a request in progress is never stopped.
-            If None, language servers are never stopped for being idle.
+            (saving its cache); it is restarted when it is next used. No server is stopped while the servers are marked
+            as in use (see `in_use`). If None, language servers are never stopped for being idle.
         """
         self._language_servers = language_servers
         self._language_server_factory = language_server_factory
@@ -114,6 +114,7 @@ class LanguageServerManager:
         self._lock = threading.RLock()
         self._last_usage_times: dict[LanguageServerIdLike, float] = {ls_id: time.monotonic() for ls_id in language_servers}
         self._idle_shutdown_timeout = idle_shutdown_timeout
+        self._num_uses_in_progress = 0
         self._stopped = threading.Event()
         self._file_change_notifier = LanguageServerFileChangeNotifier(project, self)
 
@@ -203,23 +204,34 @@ class LanguageServerManager:
             self._last_usage_times[ls.ls_id] = time.monotonic()
             return ls
 
-    def _get_idle_time(self, ls_id: LanguageServerIdLike, ls: SolidLanguageServer) -> float:
+    @contextmanager
+    def in_use(self) -> Iterator[None]:
         """
-        :return: the time, in seconds, since the language server was last used, i.e. since it was last obtained from this manager
-            or since its last request completed, whichever is later (0 while a request is in progress)
+        Marks the managed language servers as in use for the duration of the context, during which none of them
+        is stopped for being idle (e.g. while a tool is being executed). The servers used within the context are
+        considered last used when it ends.
         """
-        idle_time = time.monotonic() - self._last_usage_times[ls_id]
-        request_idle_time = ls.server.get_request_idle_time()
-        if request_idle_time is not None:
-            idle_time = min(idle_time, request_idle_time)
-        return idle_time
+        with self._lock:
+            self._num_uses_in_progress += 1
+            start_time = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._num_uses_in_progress -= 1
+                end_time = time.monotonic()
+                for ls_id, last_usage_time in self._last_usage_times.items():
+                    if last_usage_time >= start_time:
+                        self._last_usage_times[ls_id] = end_time
 
     def _stop_idle_language_servers_periodically(self) -> None:
         assert self._idle_shutdown_timeout is not None
         while not self._stopped.wait(self._IDLE_CHECK_INTERVAL):
             with self._lock:
+                if self._num_uses_in_progress > 0:
+                    continue
                 for ls_id, ls in self._language_servers.items():
-                    if ls.is_running() and self._get_idle_time(ls_id, ls) > self._idle_shutdown_timeout:
+                    if ls.is_running() and time.monotonic() - self._last_usage_times[ls_id] > self._idle_shutdown_timeout:
                         log.info(f"Language server for language {ls_id} has been idle for more than {self._idle_shutdown_timeout} s")
                         self._stop_language_server(ls, save_cache=True)
 

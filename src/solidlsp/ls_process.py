@@ -110,39 +110,6 @@ class Request(ToStringMixin):
             raise e
 
 
-class RequestActivity:
-    """
-    Tracks the requests sent to a language server: whether any is in progress and when the last one completed.
-    Each request is to be enclosed in a `with` block on the instance.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._num_requests_in_progress = 0
-        self._last_request_end_time: float | None = None
-
-    def __enter__(self) -> None:
-        with self._lock:
-            self._num_requests_in_progress += 1
-
-    def __exit__(self, *exc_info: object) -> None:
-        with self._lock:
-            self._num_requests_in_progress -= 1
-            self._last_request_end_time = time.monotonic()
-
-    def get_idle_time(self) -> float | None:
-        """
-        :return: the time, in seconds, since the last request completed; 0 while a request is in progress;
-            None if no request has been made yet
-        """
-        with self._lock:
-            if self._num_requests_in_progress > 0:
-                return 0.0
-            if self._last_request_end_time is None:
-                return None
-            return time.monotonic() - self._last_request_end_time
-
-
 class LanguageServerInterface(ABC):
     """
     Represents an interface to a language server, providing methods for communicating with it using the
@@ -205,8 +172,6 @@ class LanguageServerInterface(ABC):
         self._request_id_lock = threading.Lock()
         self._response_handlers_lock = threading.Lock()
         self._tasks_lock = threading.Lock()
-
-        self._request_activity = RequestActivity()
 
         self._content_modified_retry_methods: frozenset[str] = frozenset()
         """
@@ -396,13 +361,6 @@ class LanguageServerInterface(ABC):
         log.debug("Completed: %s", request)
         return result
 
-    def get_request_idle_time(self) -> float | None:
-        """
-        :return: the time, in seconds, since the last request sent to the server completed (with a response, an error or
-            a timeout); 0 while a request is in progress; None if no request has been sent yet
-        """
-        return self._request_activity.get_idle_time()
-
     def send_request(self, method: str, params: dict | None = None) -> PayloadLike:
         """
         Send request to the server, register the request id, and wait for the response.
@@ -413,27 +371,24 @@ class LanguageServerInterface(ABC):
         see `_CONTENT_MODIFIED_MAX_ATTEMPTS` above. Methods that were not registered are never
         retried, regardless of the error, so as to not retry requests behind the server's back.
         """
-        with self._request_activity:
-            result = self._send_request_once(method, params)
-            if not result.is_error():
-                log.debug("Returning result:\n%s", result.payload)
-                return result.payload
+        result = self._send_request_once(method, params)
+        if not result.is_error():
+            log.debug("Returning result:\n%s", result.payload)
+            return result.payload
 
-            if method in self._content_modified_retry_methods:
-                for attempt in range(2, self._content_modified_max_attempts + 1):
-                    is_content_modified = isinstance(result.error, LSPError) and result.error.code == LSPErrorCodes.ContentModified
-                    if not is_content_modified:
-                        break
-                    log.info(
-                        "Request %s got ContentModified (-32801); retrying (%d/%d)", method, attempt, self._content_modified_max_attempts
-                    )
-                    time.sleep(_CONTENT_MODIFIED_RETRY_DELAY)
-                    result = self._send_request_once(method, params)
-                    if not result.is_error():
-                        log.debug("Returning result:\n%s", result.payload)
-                        return result.payload
+        if method in self._content_modified_retry_methods:
+            for attempt in range(2, self._content_modified_max_attempts + 1):
+                is_content_modified = isinstance(result.error, LSPError) and result.error.code == LSPErrorCodes.ContentModified
+                if not is_content_modified:
+                    break
+                log.info("Request %s got ContentModified (-32801); retrying (%d/%d)", method, attempt, self._content_modified_max_attempts)
+                time.sleep(_CONTENT_MODIFIED_RETRY_DELAY)
+                result = self._send_request_once(method, params)
+                if not result.is_error():
+                    log.debug("Returning result:\n%s", result.payload)
+                    return result.payload
 
-            raise SolidLSPException(f"Error processing request {method} with params:\n{params}", cause=result.error) from result.error
+        raise SolidLSPException(f"Error processing request {method} with params:\n{params}", cause=result.error) from result.error
 
     @abstractmethod
     def _send_payload(self, payload: StringDict) -> None:

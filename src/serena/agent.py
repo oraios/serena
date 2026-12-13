@@ -3,6 +3,7 @@ The Serena Model Context Protocol (MCP) Server
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import functools
 import json
 import multiprocessing
 import os
@@ -1417,7 +1418,7 @@ class SerenaAgent:
         :param timeout: the maximum time to wait for task completion in seconds, or None to wait indefinitely
         :return: the task object, through which the task's future result can be accessed
         """
-        return self._task_executor.issue_task(task, name=name, logged=logged, timeout=timeout)
+        return self._task_executor.issue_task(self._with_language_servers_in_use(task), name=name, logged=logged, timeout=timeout)
 
     def execute_task(self, task: Callable[[], T], name: str | None = None, logged: bool = True, timeout: float | None = None) -> T:
         """
@@ -1430,7 +1431,24 @@ class SerenaAgent:
         :param timeout: the maximum time to wait for task completion in seconds, or None to wait indefinitely
         :return: the result of the task execution
         """
-        return self._task_executor.execute_task(task, name=name, logged=logged, timeout=timeout)
+        return self._task_executor.execute_task(self._with_language_servers_in_use(task), name=name, logged=logged, timeout=timeout)
+
+    def _with_language_servers_in_use(self, task: Callable[[], T]) -> Callable[[], T]:
+        """
+        :param task: the task to wrap
+        :return: a task which executes the given task while the active project's language servers are marked as in use,
+            so that none of them is stopped for being idle during its execution
+        """
+
+        @functools.wraps(task)
+        def task_with_language_servers_in_use() -> T:
+            ls_manager = self.get_language_server_manager()
+            if ls_manager is None:
+                return task()
+            with ls_manager.in_use():
+                return task()
+
+        return task_with_language_servers_in_use
 
     def _task_completion_callback(self) -> None:
         """
