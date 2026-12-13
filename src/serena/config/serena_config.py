@@ -209,6 +209,7 @@ class SharedConfig(ToolInclusionDefinition, ApiInclusionDefinition, ToStringMixi
     read_only_memory_patterns: list[str] = field(default_factory=list)
     ignored_memory_patterns: list[str] = field(default_factory=list)
     ls_specific_settings: dict = field(default_factory=dict)
+    """Advanced configuration option allowing to configure language server implementation specific options, see SolidLSPSettings for more info."""
 
     @staticmethod
     def _parse_ls_idle_timeout(value: Any) -> float | None:
@@ -226,8 +227,6 @@ class SharedConfig(ToolInclusionDefinition, ApiInclusionDefinition, ToStringMixi
         if ls_idle_timeout < 0:
             raise ValueError(f"ls_idle_timeout cannot be negative, got: {ls_idle_timeout}")
         return ls_idle_timeout
-
-    """Advanced configuration option allowing to configure language server implementation specific options, see SolidLSPSettings for more info."""
 
 
 class SerenaConfigError(Exception):

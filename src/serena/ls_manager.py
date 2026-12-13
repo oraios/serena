@@ -114,7 +114,6 @@ class LanguageServerManager:
         self._lock = threading.RLock()
         self._last_usage_times: dict[LanguageServerIdLike, float] = {ls_id: time.monotonic() for ls_id in language_servers}
         self._idle_shutdown_timeout = idle_shutdown_timeout
-        self._idle_stopped_ls_ids: set[LanguageServerIdLike] = set()
         self._stopped = threading.Event()
         self._file_change_notifier = LanguageServerFileChangeNotifier(project, self)
 
@@ -199,11 +198,7 @@ class LanguageServerManager:
     def _ensure_functional_ls(self, ls: SolidLanguageServer) -> SolidLanguageServer:
         with self._lock:
             if not ls.is_running():
-                if ls.ls_id in self._idle_stopped_ls_ids:
-                    self._idle_stopped_ls_ids.discard(ls.ls_id)
-                    log.info(f"Language server for language {ls.ls_id} was stopped for being idle; restarting ...")
-                else:
-                    log.warning(f"Language server for language {ls.ls_id} is not running; restarting ...")
+                log.info(f"Language server for language {ls.ls_id} is not running; restarting ...")
                 ls = self.restart_language_server(ls.ls_id)
             self._last_usage_times[ls.ls_id] = time.monotonic()
             return ls
@@ -227,7 +222,6 @@ class LanguageServerManager:
                     if ls.is_running() and self._get_idle_time(ls_id, ls) > self._idle_shutdown_timeout:
                         log.info(f"Language server for language {ls_id} has been idle for more than {self._idle_shutdown_timeout} s")
                         self._stop_language_server(ls, save_cache=True)
-                        self._idle_stopped_ls_ids.add(ls_id)
 
     def _get_suitable_language_server(self, relative_path: str) -> SolidLanguageServer | None:
         """:param relative_path: relative path to a file"""
@@ -295,7 +289,6 @@ class LanguageServerManager:
             raise ValueError(f"No language server for language {ls_id.get_key()} present; cannot remove")
         ls = self._language_servers.pop(ls_id)
         self._last_usage_times.pop(ls_id, None)
-        self._idle_stopped_ls_ids.discard(ls_id)
         self._stop_language_server(ls, save_cache=save_cache)
 
     def get_active_language_server_ids(self) -> list[LanguageServerIdLike]:
