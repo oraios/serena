@@ -13,7 +13,7 @@ import subprocess
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -1443,9 +1443,7 @@ class SerenaAgent:
         @functools.wraps(task)
         def task_with_language_servers_in_use() -> T:
             ls_manager = self.get_language_server_manager()
-            if ls_manager is None:
-                return task()
-            with ls_manager.in_use():
+            with ls_manager.in_use() if ls_manager is not None else nullcontext():
                 return task()
 
         return task_with_language_servers_in_use

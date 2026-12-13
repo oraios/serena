@@ -931,7 +931,7 @@ class TestSerenaAgent:
 
             def is_running_after_idle_period() -> bool:
                 time.sleep(1.0)
-                return any(True for _ in agent.get_language_server_manager_or_raise().iter_running_language_servers())
+                return next(agent.get_language_server_manager_or_raise().iter_running_language_servers(), None) is not None
 
             assert agent.execute_task(is_running_after_idle_period)
         finally:

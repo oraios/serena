@@ -229,16 +229,6 @@ def test_language_server_in_use_is_not_stopped(idle_shutdown_manager) -> None:
     assert factory.created[0].is_running()
 
 
-def test_language_servers_in_use_are_not_stopped(idle_shutdown_manager) -> None:
-    manager, factory = idle_shutdown_manager
-
-    with manager.in_use():
-        time.sleep(1.0)
-        assert factory.created[0].is_running()
-
-    assert _wait_until(lambda: not factory.created[0].is_running())
-
-
 def test_idle_time_of_a_language_server_used_while_in_use_counts_from_the_end_of_the_use(idle_shutdown_manager) -> None:
     manager, factory = idle_shutdown_manager
 
@@ -270,7 +260,7 @@ class TestProjectLanguageServerIdleShutdown:
 
     @staticmethod
     def _has_running_language_server(project: Project) -> bool:
-        return any(True for _ in project.get_language_server_manager_or_raise().iter_running_language_servers())
+        return next(project.get_language_server_manager_or_raise().iter_running_language_servers(), None) is not None
 
     def test_project_timeout_applies_when_global_setting_is_unset(self) -> None:
         with project_context(LanguageServerId.PYTHON) as project:

@@ -112,11 +112,12 @@ class LanguageServerManager:
         self._language_server_factory = language_server_factory
         self._last_cache_save_time: float | None = None
         self._lock = threading.RLock()
-        self._last_usage_times: dict[LanguageServerIdLike, float] = {ls_id: time.monotonic() for ls_id in language_servers}
+        self._file_change_notifier = LanguageServerFileChangeNotifier(project, self)
+
         self._idle_shutdown_timeout = idle_shutdown_timeout
+        self._last_usage_times: dict[LanguageServerIdLike, float] = {ls_id: time.monotonic() for ls_id in language_servers}
         self._num_uses_in_progress = 0
         self._stopped = threading.Event()
-        self._file_change_notifier = LanguageServerFileChangeNotifier(project, self)
 
         if idle_shutdown_timeout is not None:
             threading.Thread(target=self._stop_idle_language_servers_periodically, name="LSIdleShutdown", daemon=True).start()
