@@ -318,7 +318,7 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
             return self._file_buffer.contents
 
         def set_contents(self, contents: str) -> None:
-            self._file_buffer.contents = contents
+            self._lang_server.set_file_contents(self.relative_path, contents)
 
         def delete_text_between_positions(self, start_pos: PositionInFile, end_pos: PositionInFile) -> None:
             self._lang_server.delete_text_between_positions(self.relative_path, start_pos.to_lsp_position(), end_pos.to_lsp_position())

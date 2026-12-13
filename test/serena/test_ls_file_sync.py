@@ -14,7 +14,7 @@ import pytest
 
 from serena.agent import SerenaAgent
 from serena.project import Project
-from serena.tools import FindReferencingSymbolsTool, FindSymbolTool
+from serena.tools import FindReferencingSymbolsTool, FindSymbolTool, RenameSymbolTool, ReplaceContentTool
 from solidlsp.ls_config import LanguageServerId
 from test.conftest import agent_for_project_context, get_repo_path
 
@@ -236,3 +236,39 @@ def test_new_csharp_file_is_folded_into_compilation(tmp_path):
             f"expected the real compiler diagnostic for the missing Person(name, age, email) "
             f"argument, which only fires once the file is actually part of the compilation: {messages}"
         )
+
+
+@pytest.mark.typescript
+def test_rename_after_replace_content_uses_current_reference_positions(tmp_path):
+    """
+    Regression test for oraios/serena#2357: after a file had been opened in the language server session
+    and then closed, editing it with replace_content left the server with the pre-edit text, so a subsequent
+    rename of a symbol referenced in it applied the edits at stale positions and corrupted the file.
+    """
+    (tmp_path / "source.ts").write_text('export function agySessionLamp(): string {\n  return "on";\n}\n', encoding="utf-8")
+    consumer = tmp_path / "consumer.ts"
+    consumer.write_text(
+        'import { agySessionLamp } from "./source";\n\nexport function status(): string {\n  const lamp = agySessionLamp();\n  return lamp;\n}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "tsconfig.json").write_text('{"compilerOptions": {"strict": true}, "include": ["*.ts"]}', encoding="utf-8")
+
+    with agent_for_project_context(LanguageServerId.TYPESCRIPT, str(tmp_path)) as agent:
+        # the reference search opens and closes consumer.ts in the language server
+        references_tool = agent.get_tool(FindReferencingSymbolsTool)
+        with references_tool.symbol_dict_grouper.disabled_context():
+            references = json.loads(references_tool.apply(name_path="agySessionLamp", relative_path="source.ts"))
+        assert any(reference["relative_path"] == "consumer.ts" for reference in references)
+
+        agent.get_tool(ReplaceContentTool).apply(
+            relative_path="consumer.ts",
+            needle="  const lamp = agySessionLamp();",
+            repl='  const prefix = "status";\n  const lamp = agySessionLamp();',
+            mode="literal",
+        )
+        agent.get_tool(RenameSymbolTool).apply(name_path="agySessionLamp", relative_path="source.ts", new_name="readAgyStatus")
+
+    assert consumer.read_text(encoding="utf-8") == (
+        'import { readAgyStatus } from "./source";\n\n'
+        'export function status(): string {\n  const prefix = "status";\n  const lamp = readAgyStatus();\n  return lamp;\n}\n'
+    )
