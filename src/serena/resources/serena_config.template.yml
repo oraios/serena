@@ -112,7 +112,8 @@ trace_lsp_communication: False
 
 # the time, in seconds, after which a language server that has not been used is stopped to free its memory
 # (e.g. 900 for 15 minutes). It is restarted (with a cold start) when it is next needed.
-# Leave empty to never stop idle language servers.
+# Leave empty (or set to 0) to never stop idle language servers.
+# Can be overridden in project.yml.
 ls_idle_timeout:
 
 # advanced configuration option allowing to configure language server-specific options.

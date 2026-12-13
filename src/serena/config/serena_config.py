@@ -202,6 +202,7 @@ class SharedConfig(ToolInclusionDefinition, ApiInclusionDefinition, ToStringMixi
     """
 
     symbol_info_budget: float | None = None
+    ls_idle_timeout: float | None = None
     language_backend: LanguageBackend | None = None
     agent_interface: AgentInterface | None = None
     line_ending: LineEnding | None = None
@@ -536,6 +537,17 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             if symbol_info_budget < 0:
                 raise ValueError(f"symbol_info_budget cannot be negative, got: {symbol_info_budget}")
 
+        # Validate ls_idle_timeout
+        ls_idle_timeout_raw = data["ls_idle_timeout"]
+        ls_idle_timeout = ls_idle_timeout_raw
+        if ls_idle_timeout is not None:
+            try:
+                ls_idle_timeout = float(ls_idle_timeout_raw)
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"ls_idle_timeout must be a number or null, got: {ls_idle_timeout_raw}") from e
+            if ls_idle_timeout < 0:
+                raise ValueError(f"ls_idle_timeout cannot be negative, got: {ls_idle_timeout}")
+
         language_backend_value = data.get("language_backend")
         language_backend = LanguageBackendRegistry.get_instance().resolve(language_backend_value) if language_backend_value else None
         agent_interface_value = data.get("agent_interface")
@@ -579,6 +591,7 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             added_modes=data["added_modes"],
             default_modes=data["default_modes"],
             symbol_info_budget=symbol_info_budget,
+            ls_idle_timeout=ls_idle_timeout,
             ls_specific_settings=data.get("ls_specific_settings", {}),
             activation_command=data.get("activation_command"),
             activation_command_timeout=activation_command_timeout,
@@ -829,7 +842,8 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
     ls_idle_timeout: float | None = None
     """
     the time, in seconds, after which a language server that has not been used is stopped to free its resources;
-    it is restarted when it is next needed. If None, language servers are never stopped for being idle.
+    it is restarted when it is next needed. If None or 0, language servers are never stopped for being idle.
+    Can be overridden in the project configuration.
     """
 
     token_count_estimator: str = RegisteredTokenCountEstimator.CHAR_COUNT.name

@@ -8,7 +8,9 @@ import psutil
 import pytest
 
 from serena.ls_manager import LanguageServerManager, LanguageServerManagerInitialisationError
+from serena.project import Project
 from solidlsp.ls_config import LanguageServerId
+from test.conftest import project_context
 
 
 def _pid_alive(pid: int) -> bool:
@@ -234,6 +236,37 @@ def test_saving_caches_does_not_restart_an_idle_stopped_language_server(idle_shu
     manager.save_all_caches()
 
     assert len(factory.created) == 1
+
+
+@pytest.mark.python
+class TestProjectLanguageServerIdleShutdown:
+    """Tests for the idle shutdown timeout a project applies to its language servers (global setting and project override)."""
+
+    @pytest.fixture(autouse=True)
+    def _short_idle_check_interval(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(LanguageServerManager, "_IDLE_CHECK_INTERVAL", 0.05)
+
+    @staticmethod
+    def _has_running_language_server(project: Project) -> bool:
+        return any(True for _ in project.get_language_server_manager_or_raise().iter_running_language_servers())
+
+    def test_project_timeout_applies_when_global_setting_is_unset(self) -> None:
+        with project_context(LanguageServerId.PYTHON) as project:
+            project.serena_config.ls_idle_timeout = None
+            project.project_config.ls_idle_timeout = 0.3
+            project.create_language_server_manager()
+
+            assert _wait_until(lambda: not self._has_running_language_server(project), timeout=30)
+
+    def test_project_timeout_of_zero_keeps_language_servers_running_despite_global_setting(self) -> None:
+        with project_context(LanguageServerId.PYTHON) as project:
+            project.serena_config.ls_idle_timeout = 0.3
+            project.project_config.ls_idle_timeout = 0
+            project.create_language_server_manager()
+
+            time.sleep(1.0)
+
+            assert self._has_running_language_server(project)
 
 
 @dataclass

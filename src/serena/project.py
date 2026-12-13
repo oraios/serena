@@ -666,6 +666,16 @@ class Project(ToStringMixin):
             source_file_path=relative_file_path,
         )
 
+    def _get_ls_idle_timeout(self) -> float | None:
+        """
+        :return: the time, in seconds, after which an unused language server of this project is stopped,
+            or None if language servers shall never be stopped for being idle
+        """
+        ls_idle_timeout = self.serena_config.ls_idle_timeout
+        if self.project_config.ls_idle_timeout is not None:
+            ls_idle_timeout = self.project_config.ls_idle_timeout
+        return ls_idle_timeout or None
+
     def create_language_server_manager(self) -> LanguageServerManager:
         """
         Creates the language server manager for the project, starting one language server per configured programming language.
@@ -718,7 +728,7 @@ class Project(ToStringMixin):
                 is_project_trusted=is_trusted,
             )
             self.language_server_manager = LanguageServerManager.from_languages(
-                self.project_config.language_servers, factory, self, idle_shutdown_timeout=self.serena_config.ls_idle_timeout
+                self.project_config.language_servers, factory, self, idle_shutdown_timeout=self._get_ls_idle_timeout()
             )
             return self.language_server_manager
         except Exception as e:

@@ -309,6 +309,31 @@ def _make_config_with_project(
     return config, project_name
 
 
+class TestProjectConfigLsIdleTimeout:
+    """Tests for the per-project ls_idle_timeout field."""
+
+    @staticmethod
+    def _template_data(**overrides: Any) -> dict[str, Any]:
+        data, _ = ProjectConfig._load_yaml_dict(PROJECT_TEMPLATE_FILE)
+        data["project_name"] = "test"
+        data["languages"] = ["python"]
+        data.update(overrides)
+        return data
+
+    def test_ls_idle_timeout_is_unset_by_default(self):
+        config = ProjectConfig._from_dict(self._template_data(), local_override_keys=[])
+        assert config.ls_idle_timeout is None
+
+    def test_ls_idle_timeout_parsed_from_dict(self):
+        config = ProjectConfig._from_dict(self._template_data(ls_idle_timeout=600), local_override_keys=[])
+        assert config.ls_idle_timeout == 600.0
+
+    @pytest.mark.parametrize("value", [-1, "soon"])
+    def test_invalid_ls_idle_timeout_is_rejected(self, value: Any):
+        with pytest.raises(ValueError, match="ls_idle_timeout"):
+            ProjectConfig._from_dict(self._template_data(ls_idle_timeout=value), local_override_keys=[])
+
+
 class TestEffectiveLanguageBackend:
     """Tests for per-project language_backend override logic in SerenaAgent."""
 
