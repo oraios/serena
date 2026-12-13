@@ -104,7 +104,9 @@ class LanguageServerManager:
             is not supported
         :param project: the project for which the language servers are managed
         :param idle_shutdown_timeout: the time, in seconds, after which a language server that has not been used is stopped
-            (saving its cache); it is restarted when it is next used. If None, language servers are never stopped for being idle.
+            (saving its cache); it is restarted when it is next used. Idle time counts from the server's last use or the
+            completion of its last request, whichever is later; a server with a request in progress is never stopped.
+            If None, language servers are never stopped for being idle.
         """
         self._language_servers = language_servers
         self._language_server_factory = language_server_factory
@@ -206,13 +208,23 @@ class LanguageServerManager:
             self._last_usage_times[ls.ls_id] = time.monotonic()
             return ls
 
+    def _get_idle_time(self, ls_id: LanguageServerIdLike, ls: SolidLanguageServer) -> float:
+        """
+        :return: the time, in seconds, since the language server was last used, i.e. since it was last obtained from this manager
+            or since its last request completed, whichever is later (0 while a request is in progress)
+        """
+        idle_time = time.monotonic() - self._last_usage_times[ls_id]
+        request_idle_time = ls.server.get_request_idle_time()
+        if request_idle_time is not None:
+            idle_time = min(idle_time, request_idle_time)
+        return idle_time
+
     def _stop_idle_language_servers_periodically(self) -> None:
         assert self._idle_shutdown_timeout is not None
         while not self._stopped.wait(self._IDLE_CHECK_INTERVAL):
             with self._lock:
-                now = time.monotonic()
                 for ls_id, ls in self._language_servers.items():
-                    if ls.is_running() and now - self._last_usage_times[ls_id] > self._idle_shutdown_timeout:
+                    if ls.is_running() and self._get_idle_time(ls_id, ls) > self._idle_shutdown_timeout:
                         log.info(f"Language server for language {ls_id} has been idle for more than {self._idle_shutdown_timeout} s")
                         self._stop_language_server(ls, save_cache=True)
                         self._idle_stopped_ls_ids.add(ls_id)

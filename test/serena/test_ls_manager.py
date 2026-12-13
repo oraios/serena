@@ -114,10 +114,19 @@ def test_from_languages_stops_process_of_server_that_raises_after_spawning(_clea
     assert not _pid_alive(pids[failing_id]), "the process spawned by the server that raised post-spawn must not leak"
 
 
+class _FakeLanguageServerInterface:
+    def __init__(self) -> None:
+        self.request_idle_time: float | None = None
+
+    def get_request_idle_time(self) -> float | None:
+        return self.request_idle_time
+
+
 class _CacheSavingLanguageServer:
     def __init__(self, ls_id: LanguageServerId):
         self.ls_id = ls_id
         self.cache_saves = 0
+        self.server = _FakeLanguageServerInterface()
         self._running = False
 
     def start(self) -> "_CacheSavingLanguageServer":
@@ -226,6 +235,15 @@ def test_language_server_in_use_is_not_stopped(idle_shutdown_manager) -> None:
         time.sleep(0.05)
 
     assert len(factory.created) == 1
+    assert factory.created[0].is_running()
+
+
+def test_language_server_with_a_request_in_progress_is_not_stopped(idle_shutdown_manager) -> None:
+    _, factory = idle_shutdown_manager
+    factory.created[0].server.request_idle_time = 0.0
+
+    time.sleep(1.0)
+
     assert factory.created[0].is_running()
 
 

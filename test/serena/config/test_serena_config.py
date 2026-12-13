@@ -675,6 +675,16 @@ class TestSerenaConfigLoadSave:
         assert UUID(config.auth_secret).version == 4
         assert SerenaConfig.from_config_file(generate_if_missing=False).auth_secret == config.auth_secret
 
+    def test_global_ls_idle_timeout_is_parsed(self) -> None:
+        self.master_config_path.write_text("projects: []\nls_idle_timeout: 900\n")
+        assert SerenaConfig.from_config_file(generate_if_missing=False).ls_idle_timeout == 900.0
+
+    @pytest.mark.parametrize("value", ["-1", "soon"])
+    def test_invalid_global_ls_idle_timeout_is_rejected(self, value: str) -> None:
+        self.master_config_path.write_text(f"projects: []\nls_idle_timeout: {value}\n")
+        with pytest.raises(ValueError, match="ls_idle_timeout"):
+            SerenaConfig.from_config_file(generate_if_missing=False)
+
     def test_configured_auth_secret_is_preserved(self) -> None:
         # retain a user-provided secret across loading and migration
         self.master_config_path.write_text("projects: []\nauth_secret: custom-secret\n")

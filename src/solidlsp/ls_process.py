@@ -173,6 +173,10 @@ class LanguageServerInterface(ABC):
         self._response_handlers_lock = threading.Lock()
         self._tasks_lock = threading.Lock()
 
+        self._request_activity_lock = threading.Lock()
+        self._num_requests_in_progress = 0
+        self._last_request_end_time: float | None = None
+
         self._content_modified_retry_methods: frozenset[str] = frozenset()
         """
         The set of LSP method names for which `send_request` will retry a `ContentModified`
@@ -344,22 +348,41 @@ class LanguageServerInterface(ABC):
         """
         Sends a single request to the server (no retries) and waits for its response.
         """
-        with self._request_id_lock:
-            request_id = self.request_id
-            self.request_id += 1
+        with self._request_activity_lock:
+            self._num_requests_in_progress += 1
+        try:
+            with self._request_id_lock:
+                request_id = self.request_id
+                self.request_id += 1
 
-        request = Request(request_id=request_id, method=method)
-        log.debug("Starting: %s", request)
+            request = Request(request_id=request_id, method=method)
+            log.debug("Starting: %s", request)
 
-        with self._response_handlers_lock:
-            self._pending_requests[request_id] = request
+            with self._response_handlers_lock:
+                self._pending_requests[request_id] = request
 
-        self._send_payload(make_request(method, request_id, params))
+            self._send_payload(make_request(method, request_id, params))
 
-        log.debug("Waiting for response to request %s with params:\n%s", method, params)
-        result = request.get_result(timeout=self._request_timeout)
-        log.debug("Completed: %s", request)
-        return result
+            log.debug("Waiting for response to request %s with params:\n%s", method, params)
+            result = request.get_result(timeout=self._request_timeout)
+            log.debug("Completed: %s", request)
+            return result
+        finally:
+            with self._request_activity_lock:
+                self._num_requests_in_progress -= 1
+                self._last_request_end_time = time.monotonic()
+
+    def get_request_idle_time(self) -> float | None:
+        """
+        :return: the time, in seconds, since the last request sent to the server completed (with a response, an error or
+            a timeout); 0 while a request is in progress; None if no request has been sent yet
+        """
+        with self._request_activity_lock:
+            if self._num_requests_in_progress > 0:
+                return 0.0
+            if self._last_request_end_time is None:
+                return None
+            return time.monotonic() - self._last_request_end_time
 
     def send_request(self, method: str, params: dict | None = None) -> PayloadLike:
         """
