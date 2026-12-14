@@ -9,7 +9,8 @@ import platform
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
@@ -228,7 +229,6 @@ class CSharpLanguageServer(SolidLanguageServer):
     scripts. If you have a custom .NET installation, ensure 'dotnet' is available in PATH with version 10 or higher.
     """
 
-    _WATCHED_FILES_REQUEST_TIMEOUT = 2.0
     _PROJECT_RELOAD_TIMEOUT = 30.0
 
     @classmethod
@@ -244,8 +244,6 @@ class CSharpLanguageServer(SolidLanguageServer):
         # Cache for original Roslyn symbol names with type annotations
         # Key: (relative_file_path, line, character) -> Value: original name
         self._original_symbol_names: dict[tuple[str, int, int], str] = {}
-        self._project_reload_request: tuple[str, dict[str, Any]] | None = None
-        self._use_watched_files_requests = True
         self._project_reload_complete = threading.Event()
 
     def _create_dependency_provider(self) -> LanguageServerDependencyProvider:
@@ -759,11 +757,12 @@ class CSharpLanguageServer(SolidLanguageServer):
             )
             log.debug("Applied diagnostic capabilities hack for better C# diagnostics")
 
-    def _open_solution_and_projects(self) -> None:
+    def _open_solution_and_projects(self, send: Callable[[str, dict[str, Any]], None] | None = None) -> bool:
         """
-        Open solution and project files using notifications.
+        Open the workspace solution and projects.
         Paths matched by the configured ignore patterns (e.g. from .gitignore) are neither traversed nor opened.
         """
+        send = send or self.server.notify.send_notification
 
         def is_ignored_path(relative_path: str) -> bool:
             return match_path(relative_path, self.get_ignore_spec(), root_path=self.repository_root_path)
@@ -778,9 +777,7 @@ class CSharpLanguageServer(SolidLanguageServer):
         # Send solution/open notification if solution file found
         if solution_file:
             solution_uri = PathUtils.path_to_uri(solution_file)
-            solution_params = {"solution": solution_uri}
-            self._project_reload_request = ("solution/open", solution_params)
-            self.server.notify.send_notification("solution/open", solution_params)
+            send("solution/open", {"solution": solution_uri})
             log.debug(f"Opened solution file: {solution_file}")
 
         # Find and open project files, skipping any that the project's ignore settings exclude.
@@ -796,55 +793,53 @@ class CSharpLanguageServer(SolidLanguageServer):
         # Send project/open notifications for each project file
         if project_files:
             project_uris = [PathUtils.path_to_uri(project_file) for project_file in project_files]
-            project_params = {"projects": project_uris}
-            self._project_reload_request = ("project/open", project_params)
-            self.server.notify.send_notification("project/open", project_params)
+            send("project/open", {"projects": project_uris})
             log.debug(f"Opened project files: {project_files}")
+
+        return bool(solution_file or project_files)
 
     @override
     def _get_wait_time_for_cross_file_referencing(self) -> float:
         return 2
 
     @override
-    def notify_watched_file_changes(self, params: DidChangeWatchedFilesParams) -> None:
-        """Wait for Roslyn to apply changes to the compilation's source-file membership."""
-        reload_request = self._project_reload_request
-        is_topology_change = any(
-            change["type"] in (FileChangeType.Created, FileChangeType.Deleted)
-            and self.get_source_fn_matcher().is_relevant_filename(PathUtils.uri_to_path(change["uri"]))
-            for change in params["changes"]
-        )
-        if reload_request is None or not is_topology_change:
-            super().notify_watched_file_changes(params)
-            return
+    def notify_watched_file_changes(self, params: DidChangeWatchedFilesParams, events: Sequence[tuple[str, FileChangeType]]) -> None:
+        relevant = [(path, kind) for path, kind in events if not self.is_ignored_path(path, ignore_unsupported_files=True)]
+        if any(kind != FileChangeType.Changed for _, kind in relevant):
+            self._wait_for_project_reload(params)
+        else:
+            super().notify_watched_file_changes(params, events)
 
-        # await the watched-file handler before asking the project handler to wait for the queued reload
+        for path, kind in relevant:
+            if kind == FileChangeType.Changed:
+                with suppress(FileNotFoundError), self.open_file(path):
+                    pass
+
+    def _wait_for_project_reload(self, file_changes: DidChangeWatchedFilesParams) -> None:
+        """Wait for the file event to queue its reload, then wait for the project handler to finish it."""
         deadline = monotonic() + self._PROJECT_RELOAD_TIMEOUT
+        use_notifications = False
         self._project_reload_complete.clear()
-        changes_delivered = False
-        if self._use_watched_files_requests:
-            try:
-                self.server.send_request("workspace/didChangeWatchedFiles", dict(params), timeout=self._WATCHED_FILES_REQUEST_TIMEOUT)
-                changes_delivered = True
-                self.server.send_request(*reload_request, timeout=max(0.0, deadline - monotonic()))
-                return
-            except TimeoutError:
-                if not changes_delivered:
-                    self._use_watched_files_requests = False
-            except SolidLSPException as exc:
-                if not isinstance(exc.cause, LSPError) or exc.cause.code not in (ErrorCodes.InvalidRequest, ErrorCodes.MethodNotFound):
-                    raise
-                self._use_watched_files_requests = False
 
-        # retain notification-based synchronization for servers that do not acknowledge these requests
-        if not changes_delivered:
-            super().notify_watched_file_changes(params)
-        self.server.notify.send_notification(*reload_request)
-        if not self._project_reload_complete.wait(max(0.0, deadline - monotonic())):
+        def send(method: str, params: dict[str, Any]) -> None:
+            nonlocal use_notifications
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError()
+            if not use_notifications:
+                try:
+                    self.server.send_request(method, params, timeout=remaining)
+                    return
+                except SolidLSPException as exc:
+                    if not isinstance(exc.cause, LSPError) or exc.cause.code not in (ErrorCodes.InvalidRequest, ErrorCodes.MethodNotFound):
+                        raise
+                    use_notifications = True
+            self.server.notify.send_notification(method, params)
+
+        try:
+            send("workspace/didChangeWatchedFiles", {"changes": file_changes["changes"]})
+            opened = self._open_solution_and_projects(send)
+            if opened and use_notifications and not self._project_reload_complete.wait(max(0.0, deadline - monotonic())):
+                raise TimeoutError()
+        except TimeoutError:
             log.warning("Timeout waiting for Roslyn to reload after source files were added or removed")
-
-    @override
-    def notify_file_changed(self, relative_file_path: str) -> None:
-        """Send Roslyn the updated contents of a source file already in its compilation."""
-        with self.open_file(relative_file_path):
-            pass

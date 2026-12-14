@@ -385,16 +385,9 @@ class LanguageServerFileChangeNotifier:
         for ls in self._language_server_manager.iter_language_servers():
             # send the didChangeWatchedFiles notification to the language server
             try:
-                ls.notify_watched_file_changes(params)
+                ls.notify_watched_file_changes(params, events)
             except Exception as e:
                 log.error("Failed to notify language server of watched file changes", exc_info=e)
-
-            for rel_path, change_type in events:
-                if change_type is FileChangeType.Changed and not ls.is_ignored_path(rel_path, ignore_unsupported_files=True):
-                    try:
-                        ls.notify_file_changed(rel_path)
-                    except Exception as e:
-                        log.error("Failed to refresh changed file %r in language server", rel_path, exc_info=e)
 
             # A didChangeWatchedFiles(Created) notification alone is not enough for every backend
             # (observed with pyright) to fold a brand-new file into its cross-file reference graph;

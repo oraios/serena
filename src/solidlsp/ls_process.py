@@ -372,7 +372,7 @@ class LanguageServerInterface(ABC):
         """
         Send request to the server, register the request id, and wait for the response.
 
-        :param timeout: optional upper bound on the wait in seconds, further limited by the configured request timeout
+        :param timeout: optional per-attempt wait bound in seconds, further limited by the configured request timeout
 
         If `method` is one of the methods registered via `set_content_modified_retry_methods`,
         a response failing with the LSP `ContentModified` error (-32801) is retried a bounded

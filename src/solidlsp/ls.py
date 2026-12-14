@@ -1074,8 +1074,10 @@ class SolidLanguageServer(ABC):
         """
         return 2
 
-    def notify_watched_file_changes(self, params: lsp_types.DidChangeWatchedFilesParams) -> None:
-        """Send externally observed file changes to the language server."""
+    def notify_watched_file_changes(
+        self, params: lsp_types.DidChangeWatchedFilesParams, events: Sequence[tuple[str, lsp_types.FileChangeType]]
+    ) -> None:
+        """Send watched-file notifications, with project-relative paths available for backend-specific handling."""
         self.server.notify.did_change_watched_files(params)
 
     def notify_files_created(self, relative_file_paths: Sequence[str]) -> None:
@@ -1086,12 +1088,6 @@ class SolidLanguageServer(ABC):
         notification followed by an open/close cycle is enough for most backends to fold a new file into
         their index. Override this for a language server whose project system needs an explicit reload to
         become aware of a file that did not exist when the project was first loaded.
-        """
-
-    def notify_file_changed(self, relative_file_path: str) -> None:
-        """
-        Refresh a file changed outside Serena if the backend needs more than a
-        ``workspace/didChangeWatchedFiles`` notification.
         """
 
     # --- Cross-workspace / additional workspace folder support ---

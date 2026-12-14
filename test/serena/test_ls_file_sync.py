@@ -9,6 +9,7 @@ Also covers Roslyn compilation membership and exact C# reference locations after
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from serena.agent import SerenaAgent
 from serena.project import Project
 from serena.tools import FindReferencingSymbolsTool, FindSymbolTool
 from solidlsp.ls_config import LanguageServerId
+from solidlsp.ls_utils import PathUtils
 from test.conftest import agent_for_project_context, find_identifier_position, get_repo_path
 
 pytestmark = pytest.mark.python
@@ -217,14 +219,16 @@ def test_new_csharp_file_is_folded_into_compilation(tmp_path):
         definition = find_identifier_position(repo_root / definition_path, "Person")
         assert definition is not None
         definition_line, definition_column = definition
-        renamed_rel = "RenamedCaller.cs"
+        renamed = repo_root / "RenamedCaller.cs"
+        callers = {new_file_abs.resolve(), renamed.resolve()}
 
-        def caller_locations() -> set[tuple[str, int, int]]:
-            references = ls.request_references(definition_path, definition_line, definition_column)
+        def caller_locations() -> set[tuple[Path, int, int]]:
+            with ls.open_file(definition_path):
+                references = ls._send_references_request(definition_path, definition_line, definition_column)
             return {
-                (relative_path, ref["range"]["start"]["line"], ref["range"]["start"]["character"])
-                for ref in references
-                if (relative_path := ref["relativePath"]) is not None and relative_path in (new_file_rel, renamed_rel)
+                (path, ref["range"]["start"]["line"], ref["range"]["start"]["character"])
+                for ref in references or []
+                if (path := Path(PathUtils.uri_to_path(ref["uri"])).resolve()) in callers
             }
 
         source = (
@@ -252,16 +256,16 @@ def test_new_csharp_file_is_folded_into_compilation(tmp_path):
 
         declaration = source.splitlines()[6]
         columns = {declaration.index("Person"), declaration.rindex("Person")}
-        assert caller_locations() == {(new_file_rel, 6, column) for column in columns}
+        assert caller_locations() == {(new_file_abs.resolve(), 6, column) for column in columns}
 
         new_file_abs.write_text("\n" + source, encoding="utf-8")
         assert project.ls_sync_file_system_changes() == 1, "expected exactly one Changed event"
-        assert caller_locations() == {(new_file_rel, 7, column) for column in columns}
+        assert caller_locations() == {(new_file_abs.resolve(), 7, column) for column in columns}
 
-        renamed = new_file_abs.rename(repo_root / renamed_rel)
+        new_file_abs.rename(renamed)
         assert project.ls_sync_file_system_changes() == 2, "expected Created and Deleted events"
-        assert caller_locations() == {(renamed_rel, 7, column) for column in columns}
+        assert caller_locations() == {(renamed.resolve(), 7, column) for column in columns}
 
         renamed.unlink()
         assert project.ls_sync_file_system_changes() == 1, "expected exactly one Deleted event"
-        assert caller_locations() == set()
+        assert not caller_locations()
