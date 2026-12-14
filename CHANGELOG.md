@@ -3,6 +3,112 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
+  - More flexible inclusion/exclusion definitions: 
+    - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)
+    - Allow API exclusions to include `marker:editing` to exclude all editing functionality
+  - Add new modes `ext-full` and `ext-readonly` to conveniently enable external project access when using
+    the REPL interface.
+  - Remove unnecessary sections from Claude Code system prompt override, which will be phased out (#2259)
+  - Improve initial instructions for REPL mode in order to make clear that functionality is centrally 
+    provided through the `serena_repl` tool, which should be loaded immediately.
+    This applies, in particular, to Claude Code with single-project activation at startup in combination
+    with tool search, as the REPL's scope is provided in the REPL tool's description rather than
+    the project activation message/initial instructions in this case, with the tool's description 
+    being loaded lazily.
+  - Fix: `planning` mode now correctly excludes all editing tools/functions (#2210)
+  - Fix: `read_file`, `search_for_pattern` and `replace_in_files` failed with a `UnicodeDecodeError` on a
+    project file whose encoding differs from the project's configured `encoding` (e.g. a UTF-16 file saved
+    by Notepad or PowerShell, or a latin-1 export), although Serena documents a fallback to detected
+    encoding for such files. These tools now use the documented read path, so the file is read instead of
+    rejected (#2274)
+  - Fix: project-level `ls_specific_settings` replaced the global settings for the same language server
+    silently. Since the replacement is per language rather than per key, a project block that only set
+    `ls_path`, for example, dropped every global key such as `ls_extra_args`, leaving no trace. The
+    replacement behaviour is unchanged, but the global keys hidden by a project block are now logged (#2188).
+  - Fix: under the `sse` and `streamable-http` transports, stopping the MCP server with SIGINT/SIGTERM
+    did not shut the agent down, so language servers were left to be killed and the symbol caches they
+    had built were never saved (the server lifespan runs per connection under these transports, and
+    uvicorn re-raises the signal right after its loop ends). The CLI now shuts the agent down on the
+    signal and when the server loop ends for any other reason, as the `stdio` transport already did (#2221).
+  - Fix: on macOS, cleaning up a language server that had already exited logged a spurious
+    "Permission denied signaling process group" warning; an exited process group is now treated
+    as already clean (#2237)
+  - Performance: the symbol caches were rewritten in full after every tool call that fetched new symbols,
+    which takes noticeable time for large projects; they are now saved at most every 30 s, and always when
+    language servers are stopped or restarted
+  - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
+    conversation, although the Serena Instructions Manual was still in context (#2293)
+  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
+    associated `project.yml` is present. 
+
+* JetBrains:
+  - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
+    if the IDE's plugin server is not reachable.
+
+* Language Servers:
+  - Fix: skip directories when discovering Astro source files (#2314)
+  - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
+  - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
+    include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
+    shown removed it, and the tool still returned `OK`. Expressions that merely end before a binding's `;`
+    (e.g. the lambda in `f = x: x;`) no longer take the semicolon either.
+  - Fix: detect Elixir installed via a Windows batch launcher
+  - Fix: a language server process that exited while its child processes kept running (e.g. after being
+    killed) was still considered running, so it was not restarted and the next request hung until the
+    tool timeout
+  - Extend allowed types in persisted symbol caches, fixing cache loading issues with `clangd`
+    when overriding values like `ls_path`, `clangd_version` or `compile_commands_dir`
+  - Add GraphQL language server support (experimental) via `graphql-language-service-cli` (`graphql-lsp`) for
+    `.graphql`/`.gql` files. Document symbols, hover and cross-file go-to-definition require a graphql-config file
+    (`.graphqlrc.yml` / `graphql.config.*`) at the repository root; without one, Serena logs an actionable message
+    instead of waiting out the startup timeout. Find-references is unsupported (not implemented by the upstream server)
+  - Fix: tsserver reports the range of a single top-level `const`/`let`/`var` declaration starting
+    at the identifier and ending before the statement's semicolon, excluding a leading `export`,
+    the keyword, and the trailing `;` (unlike `function`/`class` declarations, whose range already
+    includes their keyword). `replace_symbol_body` then dropped the prefix and the semicolon from
+    the body and replacement range, so re-supplying them in a full-statement edit either duplicated
+    the prefix and produced invalid syntax (`export const twice = ...` became `export const export
+    const twice = ...`, returned as `OK`) or, once only the prefix was fixed, left a harmless but
+    incorrect double semicolon behind (`... n * 3;;`). Mirrors the range-start fix already applied
+    to Go's `type`/`var`/`const` declarations, and the range-end fix already applied to Nix's
+    attribute declarations (#1956)
+  - Fix: `rename_symbol` did not wait for the language server to be ready for cross-file requests, so with
+    the TypeScript language server a rename issued before any reference lookup could change only the open
+    files (often just the definition) while still reporting success. Renames now wait the same way
+    reference lookups do.
+  - Fix: C# solution discovery aborted with ``ValueError: path is on mount '\\.\nul'`` when the repository
+    contained a file with a reserved DOS device name (e.g. ``nul``, typically created accidentally by
+    `... > nul` in Git Bash), failing the C# language server startup. Reserved-name entries are now skipped
+    per entry instead of aborting the whole directory scan
+  - Fix: C/C++ (clangd) reference searches returned at most 1000 references; clangd is now started with
+    `--limit-references=0` unless `ls_extra_args` already sets a limit
+  - C/C++ (clangd) logs errors only (`--log=error`) instead of a line for every request and parse, unless
+    `ls_extra_args` sets `--log` or Serena logs at debug level
+  - Fix: every line a language server wrote to stderr was followed by an empty line in Serena's log
+  - BSL: upgrade to bsl-language-server 1.0.7; wait for the server's initial indexing instead
+    of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
+  - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
+    so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
+
+* CLI:
+  - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
+
+* Dashboard:
+  - Show REPL function usage below tool usage when using the REPL interface, including facade methods
+    and `info`, `vars`, `clear`, and `overview`, with separately normalized bar charts.
+  - On Windows, change the default interface to `tray_manager` (better in case of many instances, which is
+    becoming increasingly common) (#2212)
+  - Fix: on macOS, the tray icon stayed white on a light menu bar instead of adapting to the menu bar's
+    appearance like other menu bar icons (#2263)
+  - Fix: on macOS, the tray icon was blurry on Retina displays
+
+# v2.1.0 (2026-10-19)
+
+* General:
+  - Fix: Re-establish compatibility with the Claude Desktop client in chat mode (code mode was not affected).
+    The client filters out the parameter `session_id`, which was introduced for several tools with v2.0.0.
+    The parameter was renamed to `session`.
   - Fix: the MCP registry manifest (`server.json`) declared Serena's own CLI arguments as runtime
     arguments, so clients installing Serena from the MCP registry generated a launch command with a
     stray package spec, and project auto-activation failed
@@ -13,11 +119,12 @@ Status of the `main` branch. Changes prior to the next official version change w
     This affected both dashboard log retrieval and file logs written by Serena.
    
 * Dashboard:
+  - Add a welcome pane for users with an unset `web_dashboard_open_on_launch` preference,
+    allowing them to choose whether the dashboard opens whenever Serena starts. The dashboard
+    continues to open automatically until a preference is configured.
   - Show an `[untrusted]` indicator beside the active project name for untrusted projects,
     with a formatted tooltip explaining the limitations and a link to the trusted-projects
     documentation. Add reusable tooltip support for hover and keyboard interaction.
-  - Change the default value of `web_dashboard_open_on_launch` to false on systems that support
-    tray-based access to the dashboard.
 
 * Security:
   - Fix: typescript-language-server loaded `node_modules/typescript/lib/tsserver.js` from the project
@@ -27,6 +134,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     trust-gated feature (#2129)
 
 * Language Servers:
+  - Add VB.NET language server support (via the Roslyn-based `Microsoft.CodeAnalysis.LanguageServer`,
+    also shared with the C# language server)
   - Fix: the Intelephense settings `maxMemory` and `maxFileSize` had no effect, because they were passed
     as initialization options, which Intelephense does not read; `maxMemory` now limits the heap of the
     server process, and `maxFileSize` is passed as `intelephense.files.maxSize`
@@ -36,8 +145,12 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: Project-wide symbol discovery now skips file and directory symlinks in untrusted projects.
     In trusted projects, ignore rules consistently apply to unresolved alias paths, and symlinks to
     targets outside the project root no longer cause discovery to fail (#2163).
+  - Scala: add opt-in setting `terminate_bloop_on_stop` to terminate the Bloop build-server daemons
+    that Metals leaves running after shutdown (#1816)
   - Performance: Speed up project-wide symbol discovery by reusing directory-entry metadata for ignore
     checks and avoiding repeated ancestor-directory checks for files.
+  - Add `typescript_tsgo`, which uses the native language server of TypeScript 7 (`tsc --lsp`) and installs
+    the `typescript` package automatically (#1402)
   - Fix: Svelte and Astro companion TypeScript indexing now respects project ignore patterns and ignored
     directory names (as Vue does since #2125), so ignored build output such as a `svelte-package` `dist/`
     folder is no longer opened and pinned on the companion TS server
@@ -53,6 +166,13 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Source files now carry `SPDX-License-Identifier` headers
   - Contributions require acceptance of the new Contributor License Agreement (`CLA.md`), enforced via CLA assistant;
     see `CONTRIBUTING.md`
+* Tools:
+  - `find_implementations` on a class or interface for which the server reports no implementations now returns
+    its direct subtypes from the server's type hierarchy (`textDocument/prepareTypeHierarchy` +
+    `typeHierarchy/subtypes`), instead of `[]` — pyright and pyrefly answer `textDocument/implementation` for
+    methods only.
+  - Add `find_type_hierarchy` (optional tool): the direct subtypes or supertypes of a class/interface over the
+    language server's type hierarchy, one level per call.
 
 * General:
   - **Introducing the Serena REPL**:   
@@ -258,6 +378,14 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Bump the bundled pyrefly to 1.2.0: 1.1.1 advertises `workspace/willRenameFiles` but answers it with `null`;
     1.2.0 answers with the import edits (measured on the Python test repo: the two absolute importers of a
     renamed module; a relative import of it, `from .models import`, is not rewritten by either)
+  - The Python servers (pyright, basedpyright, ty, pyrefly) and the TypeScript server advertise the
+    `textDocument.typeHierarchy` client capability.
+  - Extensionless scripts are routed to their language by the shebang line (`#!/usr/bin/env python3`,
+    `#!/bin/bash`, ...): `FilenameMatcher.is_relevant_file(path)` sniffs an existing file without an extension for
+    the interpreters a language declares (Python, Bash, Ruby, Perl), and the places that hold a path — the source
+    file gathering, the ignore checks, the language detection — ask it, so `dev`- and `bin/`-style scripts are
+    seen by the symbol index and the tools instead of being invisible. `is_relevant_filename` keeps its contract:
+    decided by the name alone, no file is read.
   - Fix: TypeScript and VTS now disable automatic type acquisition as intended, while VTS
     preserves explicit user settings across initialization and configuration requests (#1989)
     VTS initialization options now override defaults per top-level key rather than replacing the

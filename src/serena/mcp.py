@@ -363,6 +363,7 @@ class SerenaMCPFactory:
         trace_lsp_communication: bool | None = None,
         tool_timeout: float | None = None,
         project_activation_error: str | None = None,
+        headless: bool = False,
     ) -> FastMCP:
         """
         Create an MCP server with process-isolated SerenaAgent to prevent asyncio contamination.
@@ -380,9 +381,13 @@ class SerenaMCPFactory:
             This is useful for debugging language server issues.
         :param tool_timeout: Timeout in seconds for tool execution. If not specified, will take the value from the serena configuration.
         :param project_activation_error: an initial project activation error to report back to the client
+        :param headless: if True, apply the config's headless-mode overrides (disable the web dashboard and
+            GUI log window, and disable JetBrains IDE auto-launch)
         """
         try:
             config = SerenaConfig.from_config_file()
+            if headless:
+                config.with_headless_mode_overrides()
 
             # update configuration with the provided parameters
             if enable_web_dashboard is not None:
@@ -425,7 +430,8 @@ class SerenaMCPFactory:
         """
         Manages the lifespan of MCP server instances and performs necessary setup and teardown.
         For stdio transport, there is a single server instance.
-        For other transports, this is called once per connection!
+        For other transports, this is called once per connection, so the agent is shut down
+        by `shutdown_agent` once the server loop has ended instead.
 
         :param mcp_server: the MCP server instance to configure
         """
@@ -437,14 +443,24 @@ class SerenaMCPFactory:
         try:
             yield
         finally:
-            # Shut down the server if we are running in stdio mode.
-            # For other transports, we do nothing; the singleton agent instance remains active.
+            # Shut down the agent if we are running in stdio mode (one connection, one server).
+            # For other transports, we do nothing here; the singleton agent instance remains active
+            # across connections and is shut down by `shutdown_agent` when the server loop ends.
             if self.transport == "stdio":
-                log.info("MCP server shutting down")
-                if self.agent is not None:
-                    self.agent.on_shutdown()
+                self.shutdown_agent()
             else:
                 log.info("Client disconnected")
+
+    def shutdown_agent(self) -> None:
+        """
+        Shuts down the agent (stopping language servers and saving their caches), if one is active.
+        Safe to call more than once; only the first call does anything.
+        """
+        if self.agent is None:
+            return
+        log.info("MCP server shutting down")
+        agent, self.agent = self.agent, None
+        agent.on_shutdown()
 
     def _get_initial_instructions(self) -> str:
         assert self.agent is not None

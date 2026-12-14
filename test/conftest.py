@@ -14,7 +14,7 @@ from _pytest.mark import Mark, MarkDecorator
 from sensai.util import logging
 
 from serena.agent import SerenaAgent
-from serena.config.serena_config import SerenaConfig, SerenaPaths
+from serena.config.serena_config import ProjectConfig, SerenaConfig, SerenaPaths
 from serena.constants import SERENA_MANAGED_DIR_NAME
 from serena.project import Project
 from serena.util.file_system import GitignoreParser
@@ -92,9 +92,11 @@ _LANGUAGE_REPO_ALIASES: dict[LanguageServerId, LanguageServerId] = {
     LanguageServerId.RUBY_SOLARGRAPH: LanguageServerId.RUBY,
     LanguageServerId.PYTHON_TY: LanguageServerId.PYTHON,
     LanguageServerId.PYTHON_PYREFLY: LanguageServerId.PYTHON,
+    LanguageServerId.TYPESCRIPT_TSGO: LanguageServerId.TYPESCRIPT,
 }
 
 PYTHON_LANGUAGE_BACKENDS = [LanguageServerId.PYTHON, LanguageServerId.PYTHON_TY, LanguageServerId.PYTHON_BASEDPYRIGHT]
+TYPESCRIPT_LANGUAGE_BACKENDS = [LanguageServerId.TYPESCRIPT, LanguageServerId.TYPESCRIPT_TSGO]
 
 
 def get_repo_path(language: LanguageServerId) -> Path:
@@ -281,6 +283,38 @@ def project_with_ls_context(ls_id: LanguageServerId, repo_root_override: str | N
 
 
 @contextmanager
+def project_with_explicit_ls_context(
+    ls_id: LanguageServerId, repo_root_override: str | None = None, ls_specific_settings: dict | None = None
+) -> Iterator[Project]:
+    """
+    Like :func:`project_with_ls_context`, but the project runs the GIVEN language server: ``project_with_ls_context``
+    loads the repo's own ``.serena/project.yml``, which for the Python test repo names ``python`` (pyright) whatever
+    backend the test asked for, so a test of a specific backend (``PYTHON_PYREFLY``, ``PYTHON_TY``) needs this one.
+    """
+    repo_path = str(get_repo_path(ls_id)) if repo_root_override is None else repo_root_override
+    project = Project(
+        project_root=repo_path,
+        project_config=ProjectConfig(
+            project_name=f"test_repo_{ls_id}",
+            language_servers=[ls_id],
+            ignored_paths=[],
+            excluded_tools=[],
+            read_only=False,
+            ignore_all_files_in_gitignore=True,
+            initial_prompt="",
+            encoding="utf-8",
+            ls_specific_settings=ls_specific_settings or {},
+        ),
+        serena_config=create_default_serena_config(),
+    )
+    try:
+        project.create_language_server_manager()
+        yield project
+    finally:
+        project.shutdown(timeout=5)
+
+
+@contextmanager
 def agent_for_project_context(ls_id: LanguageServerId, repo_root_override: str | None = None) -> Iterator[SerenaAgent]:
     project_root = str(get_repo_path(ls_id)) if repo_root_override is None else repo_root_override
     agent = SerenaAgent(project=project_root, serena_config=create_default_serena_config())
@@ -342,11 +376,13 @@ _LANGUAGE_PYTEST_MARKERS: dict[LanguageServerId, list[MarkDecorator | Mark]] = {
     LanguageServerId.PYTHON_BASEDPYRIGHT: [pytest.mark.python],
     LanguageServerId.RUST: [pytest.mark.rust],
     LanguageServerId.TYPESCRIPT: [pytest.mark.typescript],
+    LanguageServerId.TYPESCRIPT_TSGO: [pytest.mark.typescript],
     LanguageServerId.BSL: [pytest.mark.bsl],
     LanguageServerId.SVELTE: [pytest.mark.svelte],
     LanguageServerId.ANGULAR: [pytest.mark.angular],
     LanguageServerId.HTML: [pytest.mark.html],
     LanguageServerId.SCSS: [pytest.mark.scss],
+    LanguageServerId.GRAPHQL: [pytest.mark.graphql],
     LanguageServerId.ASTRO: [pytest.mark.astro],
 }
 
@@ -459,10 +495,11 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     result: list[LanguageServerId] = []
 
     # === 1. Always disabled (flaky / broken everywhere) ===
-    result.append(LanguageServerId.BSL)  # 1C:Enterprise; niche and the tests are slow and flaky
     result.append(LanguageServerId.FSHARP)  # F# language server is currently unreliable
 
     # === 2. Disabled off-CI if the precondition is missing; expected to be present on CI ===
+    if _sh.which("java") is None and not is_ci:
+        result.append(LanguageServerId.BSL)
     if _sh.which("terraform") is None and not is_ci:
         result.append(LanguageServerId.TERRAFORM)
     if _sh.which("regal") is None and not is_ci:
