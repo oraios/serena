@@ -287,19 +287,26 @@ class LspDiagnostics(RepresentableViaRenderer):
     """
 
     grouped: GroupedDiagnostics
+    supplemental_messages: list[str]
+    """Status messages for supplemental checks, such as a failure to run the project's linter."""
 
-    def __init__(self, grouped: GroupedDiagnostics, renderer: "LspDiagnosticsRenderer"):
+    def __init__(self, grouped: GroupedDiagnostics, renderer: "LspDiagnosticsRenderer", supplemental_messages: Sequence[str] = ()):
         """
         :param grouped: the grouped diagnostics
         :param renderer: the renderer to use for representing the diagnostics
+        :param supplemental_messages: the status messages from supplemental checks
         """
         super().__init__(renderer)
         self.grouped = grouped
+        self.supplemental_messages = list(supplemental_messages)
 
 
 class LspDiagnosticsRenderer(Renderer[LspDiagnostics]):
     def render(self, obj: LspDiagnostics) -> str:
-        return self._limit_length(self._to_json(obj.grouped.get_dict()))
+        result: dict[str, Any] = obj.grouped.get_dict()
+        if obj.supplemental_messages:
+            result = {"diagnostics": result, "supplemental_messages": obj.supplemental_messages}
+        return self._limit_length(self._to_json(result))
 
 
 def _is_not_low_level(symbol: LanguageServerSymbol) -> bool:
@@ -374,8 +381,10 @@ class LspApi(FacadeApi):
     def _parse_kinds(kinds: Sequence[int]) -> Sequence[SymbolKind] | None:
         return [SymbolKind(k) for k in kinds] if kinds else None
 
-    def _create_diagnostics(self, grouped: GroupedDiagnostics, max_answer_chars: int) -> LspDiagnostics:
-        return LspDiagnostics(grouped, LspDiagnosticsRenderer(self._agent, max_answer_chars))
+    def _create_diagnostics(
+        self, grouped: GroupedDiagnostics, max_answer_chars: int, supplemental_messages: Sequence[str] = ()
+    ) -> LspDiagnostics:
+        return LspDiagnostics(grouped, LspDiagnosticsRenderer(self._agent, max_answer_chars), supplemental_messages)
 
     # language server management
 
@@ -720,6 +729,8 @@ class LspApi(FacadeApi):
 
         Diagnostics are grouped as `relative_path -> severity -> name_path -> diagnostics_results`.
         If a diagnostic cannot be mapped to a symbol, it is grouped under the special name path `<file>`.
+        If a supplemental check reports a status message, the result contains the grouped `diagnostics` and
+        `supplemental_messages`.
 
         :param relative_path: the relative path to the file to inspect.
         :param start_line: the first 0-based line to include. Defaults to 0.
@@ -732,12 +743,13 @@ class LspApi(FacadeApi):
         self._get_project().ls_sync_file_system_changes()
 
         symbol_retriever = self._create_symbol_retriever()
-        diagnostics = symbol_retriever.get_file_diagnostics(
+        language_server = symbol_retriever.get_language_server(relative_path)
+        result = language_server.request_file_diagnostics(
             relative_file_path=relative_path, start_line=start_line, end_line=end_line, min_severity=min_severity
         )
 
         grouped_diagnostics = GroupedDiagnostics()
-        for diagnostic in diagnostics:
+        for diagnostic in result.diagnostics:
             diag_start = diagnostic["range"]["start"]
             owner_symbol = symbol_retriever.find_diagnostic_owner_symbol(
                 relative_file_path=relative_path, line=diag_start["line"], column=diag_start["character"]
@@ -745,7 +757,7 @@ class LspApi(FacadeApi):
             name_path = owner_symbol.get_name_path() if owner_symbol is not None else self.FILE_LEVEL_DIAGNOSTIC_BUCKET
             grouped_diagnostics.add(relative_path, name_path, diagnostic)
 
-        return self._create_diagnostics(grouped_diagnostics, max_answer_chars)
+        return self._create_diagnostics(grouped_diagnostics, max_answer_chars, result.supplemental_messages)
 
     @facade_method(uses_project_server=True, optional=True, corresponding_tool=GetDiagnosticsForSymbolTool)
     def get_diagnostics_for_symbol(

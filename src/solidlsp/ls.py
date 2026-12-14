@@ -987,6 +987,18 @@ class SolidLanguageServer(ABC):
 
         return None
 
+    def request_file_diagnostics(
+        self,
+        relative_file_path: str,
+        start_line: int = 0,
+        end_line: int = -1,
+        min_severity: int = 4,
+    ) -> ls_types.FileDiagnostics:
+        """Request diagnostics and any additional check results for an explicitly inspected file."""
+        return ls_types.FileDiagnostics(
+            self.request_text_document_diagnostics(relative_file_path, start_line=start_line, end_line=end_line, min_severity=min_severity)
+        )
+
     def request_text_document_diagnostics(
         self,
         relative_file_path: str,
