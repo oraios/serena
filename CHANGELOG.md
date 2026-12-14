@@ -45,6 +45,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     associated `project.yml` is present. 
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
+* Tools:
+  - Fix: full-text `search_for_pattern` honors `skip_ignored_files=False` when targeting a single ignored file.
+
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
