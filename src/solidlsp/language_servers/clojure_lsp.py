@@ -65,7 +65,6 @@ def run_command(cmd: list, capture_output: bool = True) -> subprocess.CompletedP
         stdout=subprocess.PIPE if capture_output else None,
         stderr=subprocess.STDOUT if capture_output else None,
         text=True,
-        check=True,
     )
 
 
