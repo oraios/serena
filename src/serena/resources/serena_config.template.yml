@@ -110,6 +110,12 @@ log_level: 20
 # This is useful for debugging language server issues.
 trace_lsp_communication: False
 
+# the time, in seconds, after which a language server that has not been used is stopped to free its memory
+# (e.g. 900 for 15 minutes). It is restarted (with a cold start) when it is next needed.
+# Leave empty (or set to 0) to never stop idle language servers.
+# Can be overridden in project.yml.
+ls_idle_timeout:
+
 # advanced configuration option allowing to configure language server-specific options.
 # Maps the language key to the options.
 # Have a look at the docstring of the constructors of the LS implementations within solidlsp (e.g., for C# or PHP) to see which options are available.
