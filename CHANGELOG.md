@@ -53,6 +53,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
 
 * Language Servers:
+  - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
