@@ -3,7 +3,7 @@ End-to-end test for language server file synchronisation as a result of external
 
 Exercises all three ``FileChangeType`` branches against a real pyright backend:
 Created (new caller file), Changed (append a second caller), Deleted (remove the caller file).
-Also covers a Roslyn-specific Created regression (test_new_csharp_file_is_folded_into_compilation).
+Also covers Roslyn compilation membership and exact C# reference locations after external changes.
 """
 
 import json
@@ -16,7 +16,7 @@ from serena.agent import SerenaAgent
 from serena.project import Project
 from serena.tools import FindReferencingSymbolsTool, FindSymbolTool
 from solidlsp.ls_config import LanguageServerId
-from test.conftest import agent_for_project_context, get_repo_path
+from test.conftest import agent_for_project_context, find_identifier_position, get_repo_path
 
 pytestmark = pytest.mark.python
 
@@ -213,16 +213,29 @@ def test_new_csharp_file_is_folded_into_compilation(tmp_path):
     with agent_for_project_context(LanguageServerId.CSHARP, str(repo_root)) as agent:
         project = agent.get_active_project_or_raise()
         ls = next(iter(agent.get_language_server_manager_or_raise().iter_language_servers()))
+        definition_path = os.path.join("Models", "Person.cs")
+        definition = find_identifier_position(repo_root / definition_path, "Person")
+        assert definition is not None
+        definition_line, definition_column = definition
+        renamed_rel = "RenamedCaller.cs"
 
-        new_file_abs.write_text(
+        def caller_locations() -> set[tuple[str, int, int]]:
+            references = ls.request_references(definition_path, definition_line, definition_column)
+            return {
+                (relative_path, ref["range"]["start"]["line"], ref["range"]["start"]["character"])
+                for ref in references
+                if (relative_path := ref["relativePath"]) is not None and relative_path in (new_file_rel, renamed_rel)
+            }
+
+        source = (
             "using TestProject.Models;\n\n"
             "namespace TestProject;\n\n"
             "public class UsesPerson\n"
             "{\n"
             "    public Person Get() => new Person();\n"
-            "}\n",
-            encoding="utf-8",
+            "}\n"
         )
+        new_file_abs.write_text(source, encoding="utf-8")
         assert project.ls_sync_file_system_changes() == 1, "expected exactly one Created event"
 
         diagnostics = ls.request_text_document_diagnostics(new_file_rel, min_severity=4)
@@ -236,3 +249,19 @@ def test_new_csharp_file_is_folded_into_compilation(tmp_path):
             f"expected the real compiler diagnostic for the missing Person(name, age, email) "
             f"argument, which only fires once the file is actually part of the compilation: {messages}"
         )
+
+        declaration = source.splitlines()[6]
+        columns = {declaration.index("Person"), declaration.rindex("Person")}
+        assert caller_locations() == {(new_file_rel, 6, column) for column in columns}
+
+        new_file_abs.write_text("\n" + source, encoding="utf-8")
+        assert project.ls_sync_file_system_changes() == 1, "expected exactly one Changed event"
+        assert caller_locations() == {(new_file_rel, 7, column) for column in columns}
+
+        renamed = new_file_abs.rename(repo_root / renamed_rel)
+        assert project.ls_sync_file_system_changes() == 2, "expected Created and Deleted events"
+        assert caller_locations() == {(renamed_rel, 7, column) for column in columns}
+
+        renamed.unlink()
+        assert project.ls_sync_file_system_changes() == 1, "expected exactly one Deleted event"
+        assert caller_locations() == set()
