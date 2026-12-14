@@ -385,7 +385,7 @@ class LanguageServerFileChangeNotifier:
         for ls in self._language_server_manager.iter_language_servers():
             # send the didChangeWatchedFiles notification to the language server
             try:
-                ls.server.notify.did_change_watched_files(params)
+                ls.notify_watched_file_changes(params, events)
             except Exception as e:
                 log.error("Failed to notify language server of watched file changes", exc_info=e)
 

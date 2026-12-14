@@ -340,7 +340,7 @@ class LanguageServerInterface(ABC):
                 request.on_error(exception)
             self._pending_requests.clear()
 
-    def _send_request_once(self, method: str, params: dict | None) -> Request.Result:
+    def _send_request_once(self, method: str, params: dict | None, timeout: float | None = None) -> Request.Result:
         """
         Sends a single request to the server (no retries) and waits for its response.
         """
@@ -357,13 +357,22 @@ class LanguageServerInterface(ABC):
         self._send_payload(make_request(method, request_id, params))
 
         log.debug("Waiting for response to request %s with params:\n%s", method, params)
-        result = request.get_result(timeout=self._request_timeout)
+        if self._request_timeout is not None:
+            timeout = self._request_timeout if timeout is None else min(timeout, self._request_timeout)
+        try:
+            result = request.get_result(timeout=timeout)
+        except TimeoutError:
+            with self._response_handlers_lock:
+                self._pending_requests.pop(request_id, None)
+            raise
         log.debug("Completed: %s", request)
         return result
 
-    def send_request(self, method: str, params: dict | None = None) -> PayloadLike:
+    def send_request(self, method: str, params: dict | None = None, *, timeout: float | None = None) -> PayloadLike:
         """
         Send request to the server, register the request id, and wait for the response.
+
+        :param timeout: optional per-attempt wait bound in seconds, further limited by the configured request timeout
 
         If `method` is one of the methods registered via `set_content_modified_retry_methods`,
         a response failing with the LSP `ContentModified` error (-32801) is retried a bounded
@@ -371,7 +380,7 @@ class LanguageServerInterface(ABC):
         see `_CONTENT_MODIFIED_MAX_ATTEMPTS` above. Methods that were not registered are never
         retried, regardless of the error, so as to not retry requests behind the server's back.
         """
-        result = self._send_request_once(method, params)
+        result = self._send_request_once(method, params, timeout)
         if not result.is_error():
             log.debug("Returning result:\n%s", result.payload)
             return result.payload
@@ -383,7 +392,7 @@ class LanguageServerInterface(ABC):
                     break
                 log.info("Request %s got ContentModified (-32801); retrying (%d/%d)", method, attempt, self._content_modified_max_attempts)
                 time.sleep(_CONTENT_MODIFIED_RETRY_DELAY)
-                result = self._send_request_once(method, params)
+                result = self._send_request_once(method, params, timeout)
                 if not result.is_error():
                     log.debug("Returning result:\n%s", result.payload)
                     return result.payload

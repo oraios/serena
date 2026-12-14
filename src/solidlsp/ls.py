@@ -1074,6 +1074,12 @@ class SolidLanguageServer(ABC):
         """
         return 2
 
+    def notify_watched_file_changes(
+        self, params: lsp_types.DidChangeWatchedFilesParams, events: Sequence[tuple[str, lsp_types.FileChangeType]]
+    ) -> None:
+        """Send watched-file notifications, with project-relative paths available for backend-specific handling."""
+        self.server.notify.did_change_watched_files(params)
+
     def notify_files_created(self, relative_file_paths: Sequence[str]) -> None:
         """
         Called when one or more files were newly created on disk (detected outside of Serena's own file

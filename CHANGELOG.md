@@ -50,6 +50,7 @@ Status of the `main` branch. Changes prior to the next official version change w
     if the IDE's plugin server is not reachable.
 
 * Language Servers:
+  - Fix: C# reference lookups reflect externally edited, added, renamed, and deleted source files.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
