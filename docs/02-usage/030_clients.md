@@ -917,6 +917,22 @@ There are many terminal-based coding assistants that support MCP servers, such a
 They generally benefit from the symbolic tools provided by Serena. You might want to customize some aspects of Serena
 by writing your own context, modes or prompts to adjust it to the client's respective internal capabilities (and your general workflow).
 
+For [Pi](https://pi.dev), a coding agent harness whose built-in tools handle filesystem operations, line-based edits and reads, and shell commands, use the built-in `pi` context instead of the `ide` context: it relies on Pi's built-in tools for those operations while retaining Serena's semantic code-navigation and memory tools. Register the Serena MCP server in Pi's user-level MCP configuration file, `~/.pi/agent/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "serena": {
+      "command": "serena",
+      "args": [
+        "start-mcp-server",
+        "--context=pi"
+      ]
+    }
+  }
+}
+```
+
 In most cases, the `ide` context is likely to be appropriate for such clients, i.e. add the arguments `--context ide` 
 in order to reduce tool duplication.
 
