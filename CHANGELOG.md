@@ -177,6 +177,16 @@ Status of the `main` branch. Changes prior to the next official version change w
     methods only.
   - Add `find_type_hierarchy` (optional tool): the direct subtypes or supertypes of a class/interface over the
     language server's type hierarchy, one level per call.
+  - Add `rename_file`: renames or moves a file and updates the code that imports it, as the language server
+    proposes through `workspace/willRenameFiles` (Python via pyright/basedpyright/ty/pyrefly, TypeScript; other
+    servers that implement the request work unchanged). Files only; the tool's answer says when the server
+    proposed no edits, so the caller knows to search for the old name. With pyrefly, configure
+    `ls_specific_settings: {python_pyrefly: {indexing_mode: lazy-blocking}}`: in its default lazy-non-blocking
+    mode pyrefly may answer before its reverse-dependency graph is built and miss importers (measured: 1 of 5
+    dependents seen right after start-up, all 5 a few seconds later); in blocking mode the answer is complete,
+    the index completing cancels the first request and Serena's existing retry re-asks. Like `rename_symbol`, the
+    request waits until the server is ready for cross-file requests, so a rename issued while tsserver is still
+    loading the project does not miss importers.
 
 * General:
   - **Introducing the Serena REPL**:   
@@ -390,6 +400,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     file gathering, the ignore checks, the language detection — ask it, so `dev`- and `bin/`-style scripts are
     seen by the symbol index and the tools instead of being invisible. `is_relevant_filename` keeps its contract:
     decided by the name alone, no file is read.
+  - The Python servers (pyright, basedpyright, ty, pyrefly) and the TypeScript server also advertise the
+    `workspace.fileOperations` (willRename/didRename) client capability.
   - Fix: TypeScript and VTS now disable automatic type acquisition as intended, while VTS
     preserves explicit user settings across initialization and configuration requests (#1989)
     VTS initialization options now override defaults per top-level key rather than replacing the
