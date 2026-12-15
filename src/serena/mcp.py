@@ -30,6 +30,7 @@ from serena.agent import (
 from serena.config.context_mode import SerenaAgentContext
 from serena.config.serena_config import AgentInterface, ModeSelectionDefinition, SerenaConfig
 from serena.constants import DEFAULT_CONTEXT, SERENA_LOG_FORMAT
+from serena.dashboard.dashboard_api import DashboardPortError
 from serena.language_backend import LanguageBackend
 from serena.tools import Tool, ToolCallError
 from serena.util.exception import show_fatal_exception_safe
@@ -364,6 +365,7 @@ class SerenaMCPFactory:
         tool_timeout: float | None = None,
         project_activation_error: str | None = None,
         headless: bool = False,
+        web_dashboard_port: int | None = None,
     ) -> FastMCP:
         """
         Create an MCP server with process-isolated SerenaAgent to prevent asyncio contamination.
@@ -372,6 +374,7 @@ class SerenaMCPFactory:
         :param language_backend: the language backend to use, overriding the configuration setting.
         :param agent_interface: the agent interface to use, overriding the configuration setting.
         :param enable_web_dashboard: Whether to enable the web dashboard. If not specified, will take the value from the serena configuration.
+        :param web_dashboard_port: Fixed dashboard port, or None to use the configured value.
         :param enable_gui_log_window: Whether to enable the GUI log window. It currently does not work on macOS, and setting this to True will be ignored then.
             If not specified, will take the value from the serena configuration.
         :param open_web_dashboard: Whether to open the web dashboard on launch.
@@ -392,6 +395,8 @@ class SerenaMCPFactory:
             # update configuration with the provided parameters
             if enable_web_dashboard is not None:
                 config.web_dashboard = enable_web_dashboard
+            if web_dashboard_port is not None:
+                config.web_dashboard_port = web_dashboard_port
             if enable_gui_log_window is not None:
                 config.gui_log_window = enable_gui_log_window
             if open_web_dashboard is not None:
@@ -410,6 +415,8 @@ class SerenaMCPFactory:
 
             self.agent = self._create_serena_agent(config, modes=mode_selection_def, project_activation_error=project_activation_error)
 
+        except DashboardPortError:
+            raise
         except Exception as e:
             show_fatal_exception_safe(e)
             raise

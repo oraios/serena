@@ -102,6 +102,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
 
 * Dashboard:
+  - Allow a fixed dashboard port in the global configuration or with `--web-dashboard-port` (#2347).
   - Show REPL function usage below tool usage when using the REPL interface, including facade methods
     and `info`, `vars`, `clear`, and `overview`, with separately normalized bar charts.
   - On Windows, change the default interface to `tray_manager` (better in case of many instances, which is
