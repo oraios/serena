@@ -128,6 +128,8 @@ class LSPFileBuffer:
         Open the file in the language server if it is not already open.
         If it is already open, make sure the language server has the latest contents of the file.
         """
+        if not self.language_server.can_open_in_ls(self):
+            return
         if not self._is_open_in_ls:
             self._is_open_in_ls = True
             current_contents = self.contents
@@ -1480,6 +1482,14 @@ class SolidLanguageServer(ABC):
         else:
             with self.open_file(relative_file_path, open_in_ls=open_in_ls) as fb:
                 yield fb
+
+    def can_open_in_ls(self, buffer: LSPFileBuffer) -> bool:
+        """Return whether this server can receive document notifications for the buffer.
+
+        Override this to keep unsupported files available for local reads even when a caller
+        explicitly requests that the buffer be opened in the language server.
+        """
+        return True
 
     def insert_text_at_position(self, relative_file_path: str, line: int, column: int, text_to_be_inserted: str) -> ls_types.Position:
         """
