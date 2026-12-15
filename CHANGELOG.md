@@ -50,6 +50,7 @@ Status of the `main` branch. Changes prior to the next official version change w
     if the IDE's plugin server is not reachable.
 
 * Tools:
+  - Performance: speed up Angular template navigation after TypeScript declaration lookups.
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
 
 * Language Servers:

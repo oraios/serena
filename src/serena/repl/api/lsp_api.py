@@ -32,6 +32,7 @@ from serena.tools import (
     SafeDeleteSymbol,
 )
 from serena.util.text_utils import TextOutputUtils, find_text_coordinates
+from solidlsp.ls_utils import TextUtils
 from solidlsp.lsp_protocol_handler.lsp_types import SymbolKind
 
 from ..facade import SUCCESS_RESULT, FacadeApi, ReferencedType, facade_method
@@ -682,17 +683,19 @@ class LspApi(FacadeApi):
         symbol_retriever = self._create_symbol_retriever()
 
         # find relevant location for lookup
-        editor = self._create_ls_code_editor(symbol_retriever)
-        if not containing_symbol_name_path:
-            content = editor.read_file(relative_path)
-            coords = find_text_coordinates(content, regex, require_unique=True)
-            assert coords is not None
-        else:
+        body_line_numbers = None
+        if containing_symbol_name_path:
             symbol = symbol_retriever.find_unique(name_path_pattern=containing_symbol_name_path, within_relative_path=relative_path)
             body_line_numbers = symbol.get_body_line_numbers_or_raise()
-            content = editor.read_file(relative_path, lines=body_line_numbers)
-            coords = find_text_coordinates(content, regex, require_unique=True)
-            assert coords is not None
+
+        language_server = symbol_retriever.get_language_server(relative_path)
+        with language_server.open_file(relative_path, open_in_ls=False) as file_data:
+            content = file_data.contents
+        if body_line_numbers is not None:
+            content = TextUtils.get_text_in_lines_range(content, *body_line_numbers)
+        coords = find_text_coordinates(content, regex, require_unique=True)
+        assert coords is not None
+        if body_line_numbers is not None:
             coords.line += body_line_numbers[0]
 
         # retrieve declaration
