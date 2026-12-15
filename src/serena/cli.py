@@ -392,6 +392,12 @@ class TopLevelCommands(AutoRegisteringGroup):
         "For more information, see\nhttps://oraios.github.io/serena/02-usage/060_dashboard.html",
     )
     @click.option(
+        "--web-dashboard-port",
+        type=click.IntRange(1, 65535),
+        default=None,
+        help="Use a fixed web dashboard port (independent of the MCP server port).",
+    )
+    @click.option(
         "--enable-gui-log-window",
         type=bool,
         is_flag=False,
@@ -438,6 +444,7 @@ class TopLevelCommands(AutoRegisteringGroup):
         host: str,
         port: int,
         enable_web_dashboard: bool | None,
+        web_dashboard_port: int | None,
         open_web_dashboard: bool | None,
         enable_gui_log_window: bool | None,
         log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None,
@@ -495,6 +502,7 @@ class TopLevelCommands(AutoRegisteringGroup):
             language_backend=LanguageBackendRegistry.get_instance().resolve(language_backend) if language_backend else None,
             agent_interface=AgentInterface.from_str(agent_interface) if agent_interface else None,
             enable_web_dashboard=enable_web_dashboard,
+            web_dashboard_port=web_dashboard_port,
             open_web_dashboard=open_web_dashboard,
             enable_gui_log_window=enable_gui_log_window,
             log_level=log_level,

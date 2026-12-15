@@ -30,6 +30,10 @@ Configure your preferred interface via the setting `web_dashboard_interface` in 
 By default, the dashboard can be accessed at `http://localhost:24282/dashboard/index.html`,
 but a higher port may be used if the default port is unavailable/multiple instances are running.
 
+To use a stable port, set `web_dashboard_port` in the global configuration or pass
+`--web-dashboard-port 24283` to `serena start-mcp-server`. This port is independent of the MCP server's
+`--port` option. If the requested dashboard port is unavailable, startup fails instead of selecting another port.
+
 ### Features
 
 The dashboard provides ...
