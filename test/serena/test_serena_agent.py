@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, cast
 
 import pytest
@@ -1081,6 +1082,33 @@ class TestSerenaAgent:
             f"Expected defining symbol name {case.expected_name!r}, got: {defining_symbol}"
         )
         self._assert_symbol_info_present(serena_agent, defining_symbol)
+
+    @pytest.mark.python
+    @pytest.mark.parametrize("serena_agent", [LanguageServerId.PYTHON], indirect=True)
+    def test_find_declaration_opens_source_once(self, serena_agent: SerenaAgent, monkeypatch: pytest.MonkeyPatch) -> None:
+        relative_path = "test_repo/services.py"
+        project = serena_agent.get_active_project_or_raise()
+        source_uri = Path(project.project_root, relative_path).as_uri()
+        server = project.get_language_server_manager_or_raise().get_language_server(relative_path).server
+        methods: list[str] = []
+
+        def record_message(source: str, target: str, message: dict | str) -> None:
+            if source != "solidlsp" or target != "ls" or not isinstance(message, dict):
+                return
+            params = message.get("params")
+            if isinstance(params, dict) and params.get("textDocument", {}).get("uri") == source_uri:
+                methods.append(message["method"])
+
+        with monkeypatch.context() as trace:
+            trace.setattr(server, "_trace_log_fn", record_message)
+            result = serena_agent.get_tool(FindDeclarationTool).apply(
+                regex=r"from \.models import Item, (User)", relative_path=relative_path
+            )
+
+        declaration = json.loads(result)
+        assert Path(declaration["relative_path"]) == Path("test_repo/models.py")
+        assert self._symbol_matches_expected_name(declaration, "User")
+        assert methods == ["textDocument/didOpen", "textDocument/definition", "textDocument/didClose"]
 
     @pytest.mark.parametrize("serena_agent,case", FIND_DEFINING_SYMBOL_REGEX_ERROR_CASES, indirect=["serena_agent"])
     def test_find_declaration_error(
