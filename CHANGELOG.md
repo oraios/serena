@@ -177,6 +177,10 @@ Status of the `main` branch. Changes prior to the next official version change w
     methods only.
   - Add `find_type_hierarchy` (optional tool): the direct subtypes or supertypes of a class/interface over the
     language server's type hierarchy, one level per call.
+  - `find_declaration` now answers for a symbol defined outside the project — in the standard library or an installed
+    package — with the defining symbol read by its absolute path and marked `external: true`, instead of failing with
+    "outside of configured workspaces". References and other location requests keep skipping such locations, now at
+    info level and without treating them as a bug.
 
 * General:
   - **Introducing the Serena REPL**:   
