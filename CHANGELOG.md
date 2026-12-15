@@ -53,6 +53,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
 
 * Language Servers:
+  - Fix: select a complete MATLAB VS Code extension deterministically when multiple versions are installed (#2336)
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
