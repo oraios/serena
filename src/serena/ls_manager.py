@@ -264,15 +264,20 @@ class LanguageServerManager:
         for ls in self._language_servers.values():
             yield self._ensure_functional_ls(ls)
 
-    def stop_all(self, save_cache: bool = False, timeout: float = 2.0) -> None:
+    def stop_all(self, save_cache: bool = False, timeout: float = 2.0, *, release: bool = False) -> None:
         """
         Stops all managed language servers.
 
         :param save_cache: whether to save the cache before stopping
         :param timeout: timeout for shutdown of each language server
+        :param release: drop references to stopped servers when retiring this manager
         """
         for ls in self._language_servers.values():
             self._stop_language_server(ls, save_cache=save_cache, timeout=timeout)
+        if release:
+            # The file change notifier references this manager. Avoid keeping
+            # large symbol caches alive until the cycle is collected.
+            self._language_servers = {}
 
     def save_all_caches(self) -> None:
         """

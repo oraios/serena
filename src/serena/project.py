@@ -689,7 +689,7 @@ class Project(ToStringMixin):
             # if there is an existing instance, stop its language servers first
             if self.language_server_manager is not None:
                 log.info("Stopping existing language server manager ...")
-                self.language_server_manager.stop_all(save_cache=True)
+                self.language_server_manager.stop_all(save_cache=True, release=True)
                 self.language_server_manager = None
 
             log.info(f"Creating language server manager for {self.project_root}")
@@ -810,7 +810,7 @@ class Project(ToStringMixin):
         """
         # clean up internal resources
         if self.language_server_manager is not None:
-            self.language_server_manager.stop_all(save_cache=True, timeout=timeout)
+            self.language_server_manager.stop_all(save_cache=True, timeout=timeout, release=True)
             self.language_server_manager = None
         # trigger additional backend-specific shutdown
         self.language_backend.shutdown_active_project(self, timeout=timeout)
