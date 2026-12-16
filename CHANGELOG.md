@@ -6,6 +6,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: `replace_content` and `replace_in_files` wrote the edited file to disk without sending the new text to the
     language server, which could keep the file's previous contents. A following `rename_symbol` could then apply
     the server's edits at outdated positions and corrupt the file (observed with TypeScript) (#2357)
+  - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
+    while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)
@@ -44,12 +46,17 @@ Status of the `main` branch. Changes prior to the next official version change w
     conversation, although the Serena Instructions Manual was still in context (#2293)
   - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
     associated `project.yml` is present. 
+  - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
 
+* Tools:
+  - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+
 * Language Servers:
+  - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
