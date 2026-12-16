@@ -1561,6 +1561,35 @@ class SolidLanguageServer(ABC):
         )
         return deleted_text
 
+    def set_file_contents(self, relative_file_path: str, new_contents: str) -> None:
+        """
+        Replace the entire contents of the given file and notify the language server of the change.
+
+        :param relative_file_path: the relative path of the file, which must be open.
+        :param new_contents: the new contents of the file.
+        """
+        if not self.server_started:
+            log.error("set_file_contents called before Language Server started")
+            raise SolidLSPException("Language Server not started")
+
+        uri = self._resolve_file_uri(relative_file_path)
+
+        # Ensure the file is open
+        assert uri in self.open_file_buffers
+
+        file_buffer = self.open_file_buffers[uri]
+        file_buffer.version += 1
+        file_buffer.contents = new_contents
+        self.server.notify.did_change_text_document(
+            {  # ty: ignore[invalid-argument-type]  # dict built from LSPConstants keys; shape matches the TypedDict
+                LSPConstants.TEXT_DOCUMENT: {
+                    LSPConstants.VERSION: file_buffer.version,
+                    LSPConstants.URI: file_buffer.uri,
+                },
+                LSPConstants.CONTENT_CHANGES: [{LSPConstants.TEXT: new_contents}],
+            }
+        )
+
     def _send_definition_request(self, definition_params: DefinitionParams) -> Definition | list[LocationLink] | None:
         return self.server.send.definition(definition_params)
 
