@@ -20,12 +20,13 @@ class ExternalProjectExecution:
     locally against the temporarily switched project. Editing methods are not permitted.
     """
 
-    def __init__(self, project_name: str, read_only: bool, agent: "SerenaAgent") -> None:
+    def __init__(self, project_root: str, read_only: bool, agent: "SerenaAgent") -> None:
         """
-        :param project_name: the name of the external project
+        :param project_root: the root path of the external project. The root identifies the project uniquely,
+            whereas several registered projects can share a name (e.g. git worktrees of one repository).
         :param read_only: whether the external project is to be treated as read-only (editing methods are not permitted)
         """
-        self.project_name = project_name
+        self.project_root = project_root
         self._client: ProjectServerClient | None = None
         self._read_only = read_only
         self._agent = agent
@@ -64,4 +65,4 @@ class ExternalProjectExecution:
             from serena.project_server import ProjectServerClient
 
             self._client = ProjectServerClient(self._agent.serena_config)
-        return self._client.call_facade_method(self.project_name, facade_name, method_name, list(args), kwargs)
+        return self._client.call_facade_method(self.project_root, facade_name, method_name, list(args), kwargs)

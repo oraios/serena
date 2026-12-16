@@ -130,9 +130,14 @@ class ProjectServer:
             return Response(pickle.dumps(result), mimetype="application/octet-stream")
 
     def _get_project(self, project_root_or_name: str) -> "Project":
-        """Gets the project with the given name, loading it if necessary."""
+        """
+        Gets the project with the given root path or name, loading it if necessary.
+        A project that is not yet registered in this server's configuration is auto-registered if it has a
+        project configuration file, as the server's configuration is not reloaded when other processes
+        register projects after the server has started.
+        """
         serena_config = self._agent.serena_config
-        registered_project = serena_config.get_registered_project(project_root_or_name)
+        registered_project = serena_config.get_registered_project(project_root_or_name, autoregister=True)
         if registered_project is None:
             raise ValueError(f"Project '{project_root_or_name}' is not registered with Serena.")
 

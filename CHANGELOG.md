@@ -43,6 +43,11 @@ Status of the `main` branch. Changes prior to the next official version change w
     conversation, although the Serena Instructions Manual was still in context (#2293)
   - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
     associated `project.yml` is present. 
+  - Fix: in an `ext` project context, language-server operations addressed the project server by project name.
+    When registered projects shared a name (e.g. git worktrees of one repository), they ran against another
+    project or failed with "Multiple projects found"; a project registered after the project server had started
+    was rejected as not registered. The project server is now addressed by project root and auto-registers
+    projects that have a `project.yml`.
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:

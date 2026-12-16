@@ -92,10 +92,8 @@ def test_cached_project_lookup_is_not_blocked_by_unrelated_cold_load(project_ser
     cold_project.create_language_server_manager.side_effect = block_cold_load
     project_server._loaded_projects_by_root[str(cached_root)] = cached_project
     serena_config = cast(Any, project_server._agent.serena_config)
-    serena_config.get_registered_project.side_effect = {
-        "cached": cached_registration,
-        "cold": cold_registration,
-    }.get
+    registrations = {"cached": cached_registration, "cold": cold_registration}
+    serena_config.get_registered_project.side_effect = lambda name, **_: registrations.get(name)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         cold_future = executor.submit(project_server._get_project, "cold")
@@ -129,10 +127,8 @@ def test_cold_loads_for_different_projects_can_run_concurrently(project_server: 
     first_project.create_language_server_manager.side_effect = block_first_load
     second_registration.get_project_instance.return_value = second_project
     serena_config = cast(Any, project_server._agent.serena_config)
-    serena_config.get_registered_project.side_effect = {
-        "first": first_registration,
-        "second": second_registration,
-    }.get
+    registrations = {"first": first_registration, "second": second_registration}
+    serena_config.get_registered_project.side_effect = lambda name, **_: registrations.get(name)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first_future = executor.submit(project_server._get_project, "first")
@@ -165,7 +161,7 @@ def test_concurrent_lookups_load_each_project_only_once(project_server: ProjectS
     project.create_language_server_manager.side_effect = block_load
     serena_config = cast(Any, project_server._agent.serena_config)
 
-    def get_registration(project_name: str) -> MagicMock:
+    def get_registration(project_name: str, **_: Any) -> MagicMock:
         nonlocal lookup_count
         assert project_name == "project"
         with lookup_count_lock:
