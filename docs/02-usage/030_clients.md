@@ -899,6 +899,32 @@ ZCode supports lifecycle hooks with the same event names as Claude Code (`Sessio
   against a live ZCode session, so start with an unscoped matcher and narrow it if ZCode's permission
   prompts turn out to fire on non-Serena tools too.
 
+## MiniMax Code
+
+[MiniMax Code](https://github.com/MiniMax-AI/minimax-code) (`mcode`) reads MCP servers from the project file
+`.mcp.json` or from the user file `mcp.json` in its data directory (`~/.minimax` by default, or `$MINIMAX_DATA_DIR`).
+
+For one project, add the following to `.mcp.json` in the project root:
+
+```json
+{
+  "mcpServers": {
+    "serena": {
+      "type": "stdio",
+      "command": "serena",
+      "args": ["start-mcp-server", "--context", "ide", "--project-from-cwd"]
+    }
+  }
+}
+```
+
+MiniMax Code starts project-level MCP servers in the project directory, so `--project-from-cwd` activates the
+project. Servers from the user-level `mcp.json` are not started in the project directory, so `--project-from-cwd`
+does not find the project there; use `--project <path>` for a fixed project instead, or omit both and ask the
+agent to activate the project.
+
+The `ide` context excludes Serena's file and shell tools, which MiniMax Code provides itself.
+
 ## OpenCode (CLI and Desktop)
 
 The OpenCode CLI and Desktop app use the same configuration. Start the CLI in your repository
