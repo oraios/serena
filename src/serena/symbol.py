@@ -5,10 +5,11 @@ import json
 import logging
 import os
 from abc import ABC, abstractmethod
-from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from pathlib import PurePath
 from time import perf_counter
 from typing import Any, Generic, Literal, NotRequired, Self, TypedDict, TypeVar
 
@@ -217,6 +218,48 @@ class NamePathMatcher(ToStringMixin):
             except StopIteration:
                 pass
         return True
+
+
+@dataclass(frozen=True)
+class SymbolCounts:
+    """
+    The number of symbols a symbol overview would return at each depth level.
+    """
+
+    counts_by_depth: tuple[int, ...]
+    """
+    entry d is the number of symbols returned for depth=d, i.e. the number of symbol dictionaries
+    that `LanguageServerSymbol.to_dict(depth=d)` would produce for the respective top-level symbols
+    """
+
+    @classmethod
+    def zeros(cls, num_levels: int) -> Self:
+        """
+        :param num_levels: the number of depth levels
+        :return: the counts with zero symbols at each depth level (the neutral element of the addition)
+        """
+        return cls((0,) * num_levels)
+
+    def __add__(self, other: "SymbolCounts") -> "SymbolCounts":
+        """
+        :param other: symbol counts with the same number of depth levels
+        :return: the sums of the counts at each depth level
+        """
+        return SymbolCounts(
+            tuple(count + other_count for count, other_count in zip(self.counts_by_depth, other.counts_by_depth, strict=True))
+        )
+
+
+def _sum_counts(counts: Iterable[SymbolCounts], num_levels: int) -> SymbolCounts:
+    """
+    :param counts: symbol counts to add
+    :param num_levels: the number of depth levels of all given symbol counts
+    :return: the sum of the given symbol counts
+    """
+    total = SymbolCounts.zeros(num_levels)
+    for count in counts:
+        total = total + count
+    return total
 
 
 class LanguageServerSymbol(Symbol, ToStringMixin):
@@ -546,6 +589,120 @@ class LanguageServerSymbol(Symbol, ToStringMixin):
                 result["children"] = children
 
         return result
+
+    def count_symbols_by_depth(self, max_depth: int, child_inclusion_predicate: Callable[[Self], bool] | None = None) -> SymbolCounts:
+        """
+        Counts the symbols that `to_dict` would include for each depth level up to the given maximum depth,
+        applying the same child inclusion rules.
+
+        :param max_depth: the maximum depth level to count symbols for
+        :param child_inclusion_predicate: an optional predicate that decides whether a child symbol
+            is included (the symbol itself is always included)
+        :return: the number of symbols for each depth level from 0 to the given maximum depth
+        """
+        if child_inclusion_predicate is None:
+            child_inclusion_predicate = lambda s: True
+        if max_depth == 0:
+            return SymbolCounts((1,))
+        counts = [1] * (max_depth + 1)
+        for child in self.iter_children():
+            if not child_inclusion_predicate(child):
+                continue
+            child_counts = child.count_symbols_by_depth(max_depth - 1, child_inclusion_predicate).counts_by_depth
+            for depth in range(1, max_depth + 1):
+                counts[depth] += child_counts[depth - 1]
+        return SymbolCounts(tuple(counts))
+
+
+@dataclass(frozen=True)
+class SymbolCountEntry:
+    """
+    A file or directory with the symbol counts of a symbol overview of it and, for directories,
+    the corresponding entries of its direct children.
+    """
+
+    relative_path: str
+    """
+    the project-relative path with "/" separators
+    """
+    is_directory: bool
+    file_count: int
+    """
+    the number of files that contribute symbols to the overview: 1 for a file, the whole subtree for a directory
+    """
+    counts: SymbolCounts
+    """
+    totals over the whole subtree
+    """
+    children: tuple["SymbolCountEntry", ...]
+    """
+    direct children, each with its own subtree totals; empty for files
+    """
+
+    @classmethod
+    def from_symbols_by_file(
+        cls,
+        relative_path: str,
+        symbols_by_file: Mapping[str, Sequence[LanguageServerSymbol]],
+        max_depth: int,
+        child_inclusion_predicate: Callable[[LanguageServerSymbol], bool],
+    ) -> Self:
+        """
+        :param relative_path: the project-relative path of the file or directory the symbols were retrieved for
+        :param symbols_by_file: the top-level symbols of each file, keyed by project-relative path
+        :param max_depth: the maximum depth level to count symbols for
+        :param child_inclusion_predicate: the predicate deciding whether a child symbol is included (see
+            `LanguageServerSymbol.count_symbols_by_depth`)
+        :return: the entry for the given path: for a file, an entry without children; for a directory, an entry with the
+            totals over all files and one entry for each direct subdirectory (with its subtree totals, without
+            children) and each direct file (directories first), each sorted by path ignoring case
+        """
+        base_path = PurePath(relative_path).as_posix()
+        counts_by_file = {
+            PurePath(path).as_posix(): _sum_counts(
+                (symbol.count_symbols_by_depth(max_depth, child_inclusion_predicate) for symbol in symbols), max_depth + 1
+            )
+            for path, symbols in symbols_by_file.items()
+        }
+        if base_path in counts_by_file:
+            return cls(base_path, is_directory=False, file_count=1, counts=counts_by_file[base_path], children=())
+
+        # group the files by the first path component below the requested path
+        counts_by_subdirectory: dict[str, list[SymbolCounts]] = defaultdict(list)
+        counts_by_file_child: dict[str, SymbolCounts] = {}
+        for path, counts in counts_by_file.items():
+            try:
+                components_below_base_path = PurePath(path).relative_to(base_path).parts
+            except ValueError:
+                # the path is not below the requested one (e.g. a symlinked directory is reported by its target);
+                # treat the file as a direct child at its reported path
+                components_below_base_path = (path,)
+            if len(components_below_base_path) == 1:
+                counts_by_file_child[path] = counts
+            else:
+                counts_by_subdirectory[(PurePath(base_path) / components_below_base_path[0]).as_posix()].append(counts)
+
+        subdirectory_entries = [
+            cls(
+                path,
+                is_directory=True,
+                file_count=len(subdirectory_counts),
+                counts=_sum_counts(subdirectory_counts, max_depth + 1),
+                children=(),
+            )
+            for path, subdirectory_counts in sorted(counts_by_subdirectory.items(), key=lambda item: item[0].lower())
+        ]
+        file_entries = [
+            cls(path, is_directory=False, file_count=1, counts=counts, children=())
+            for path, counts in sorted(counts_by_file_child.items(), key=lambda item: item[0].lower())
+        ]
+        return cls(
+            base_path,
+            is_directory=True,
+            file_count=len(counts_by_file),
+            counts=_sum_counts(counts_by_file.values(), max_depth + 1),
+            children=tuple(subdirectory_entries + file_entries),
+        )
 
 
 @dataclass
@@ -1254,13 +1411,22 @@ class LanguageServerSymbolRetriever:
 
     def get_symbol_overview(self, relative_path: str) -> dict[str, list[LanguageServerSymbol]]:
         """
-        :param relative_path: the path of the file for which to get the symbol overview
-        :return: a mapping from file paths to lists of symbols.
-            For the case where a file is passed, the mapping will contain a single entry.
+        :param relative_path: the path of the file or directory for which to get the symbol overview
+        :return: a mapping from file paths (relative to the project root, with "/" separators) to lists of top-level symbols.
+            For a file, the mapping contains a single entry.
+            For a directory, all analyzable files in the directory tree are included; each active language server
+            contributes the files of the languages it supports (the first server reporting a file wins, mirroring
+            the server selection for single files).
         """
-        lang_server = self.get_language_server(relative_path)
-        path_to_unified_symbols = lang_server.request_overview(relative_path)
-        return {k: [LanguageServerSymbol(us) for us in v] for k, v in path_to_unified_symbols.items()}
+        if os.path.isfile(os.path.join(self.project.project_root, relative_path)):
+            lang_servers: Iterable[SolidLanguageServer] = [self._ls_manager.get_language_server(relative_path)]
+        else:
+            lang_servers = self._ls_manager.iter_language_servers()
+        path_to_unified_symbols: dict[str, list[UnifiedSymbolInformation]] = {}
+        for lang_server in lang_servers:
+            for path, symbols in lang_server.request_overview(relative_path).items():
+                path_to_unified_symbols.setdefault(PurePath(path).as_posix(), symbols)
+        return {path: [LanguageServerSymbol(us) for us in symbols] for path, symbols in path_to_unified_symbols.items()}
 
 
 class JetBrainsSymbol(Symbol):

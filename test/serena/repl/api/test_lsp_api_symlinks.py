@@ -73,3 +73,55 @@ def test_explicit_symbol_paths_respect_project_trust(tmp_path: Path, outside_roo
             assert "linked_target" in overview.represent()
     finally:
         agent.on_shutdown()
+
+
+@pytest.mark.parametrize("outside_root", [False, True], ids=["inside", "outside"])
+@pytest.mark.parametrize("trusted", [False, True], ids=["untrusted", "trusted"])
+def test_linked_directory_overview_and_counts_respect_project_trust(tmp_path: Path, outside_root: bool, trusted: bool) -> None:
+    """
+    Scenario: a symbol overview and symbol counts of a linked directory itself
+    Expected: like for linked files, outside targets are rejected in untrusted projects; for trusted projects, the
+        language server overviews directories within its workspace only, so outside targets are rejected as well
+    """
+    # create ordinary source and a distinguishable linked target
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("def ordinary():\n    return 1\n", encoding="utf-8")
+    target_dir = (tmp_path if outside_root else root) / "target"
+    target_dir.mkdir()
+    target = target_dir / "source.py"
+    target.write_text("def linked_target():\n    return 'SYNTHETIC_LINK_TARGET'\n", encoding="utf-8")
+    (root / ".serena").mkdir()
+    (root / ".serena" / "project.yml").write_text("project_name: symlink-test\nlanguage_servers: [python]\n", encoding="utf-8")
+    try:
+        (root / "alias").symlink_to(target_dir, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Symbolic links are unavailable: {exc}")
+
+    # activate the project with trust configured before language server creation
+    config = create_default_serena_config()
+    config.trusted_project_path_patterns = [str(root)] if trusted else []
+    agent = SerenaAgent(project=str(root), serena_config=config)
+    try:
+        agent.execute_task(lambda: None)
+        api = LspApi(agent)
+        if outside_root and not trusted:
+            # reject outside targets like for files, consistently for overviews and counts
+            with pytest.raises(ValueError, match="outside the project root"):
+                api.get_symbols_overview("alias")
+            with pytest.raises(ValueError, match="outside the project root"):
+                api.count_symbols("alias")
+        elif outside_root:
+            # even in trusted projects, the language server overviews directories within its workspace only
+            with pytest.raises(ValueError, match="outside of configured workspaces"):
+                api.get_symbols_overview("alias")
+            with pytest.raises(ValueError, match="outside of configured workspaces"):
+                api.count_symbols("alias")
+        else:
+            # preserve explicit reads through permitted links
+            assert "linked_target" in api.get_symbols_overview("alias").represent()
+            entry = api.count_symbols("alias").entry
+            assert entry.file_count == 1
+            assert entry.counts.counts_by_depth[0] == 1
+    finally:
+        agent.on_shutdown()
