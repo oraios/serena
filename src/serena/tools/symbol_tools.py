@@ -44,7 +44,7 @@ class RestartLanguageServerTool(Tool, ToolMarkerOptional, LspApiMixin):
 
 class GetSymbolsOverviewTool(Tool, ToolMarkerSymbolicRead, LspApiMixin):
     """
-    Gets an overview of the top-level symbols defined in a given file.
+    Gets an overview of the top-level symbols defined in a given file or directory.
     """
 
     @property
@@ -55,11 +55,15 @@ class GetSymbolsOverviewTool(Tool, ToolMarkerSymbolicRead, LspApiMixin):
 
     def apply(self, relative_path: str, depth: int = -1, max_answer_chars: int = -1) -> str:
         """
-        Use this tool to get a high-level understanding of the code symbols in a file.
+        Use this tool to get a high-level understanding of the code symbols in a file or directory.
         This should be the first tool to call when you want to understand a new file, unless you already know
         what you are looking for.
 
-        :param relative_path: the relative path to the file to get the overview of
+        For a directory, the symbols of all analyzable files in the directory tree are returned, grouped by file.
+        Such an overview can be very large: unless you already know the scope of the directory, call
+        `count_symbols` first and narrow the path if necessary.
+
+        :param relative_path: the relative path to the file or directory to get the overview of
         :param depth: depth up to which descendants shall be retrieved.
             Default (-1) results in a language specific choice: 1 for java and kotlin and 0 for other languages
         :param max_answer_chars: if the overview is longer than this number of characters,
@@ -68,6 +72,34 @@ class GetSymbolsOverviewTool(Tool, ToolMarkerSymbolicRead, LspApiMixin):
         :return: a JSON object containing symbols grouped by kind in a compact format.
         """
         return self._api().get_symbols_overview(relative_path, depth=depth, max_answer_chars=max_answer_chars).represent()
+
+
+class CountSymbolsTool(Tool, ToolMarkerSymbolicRead, LspApiMixin):
+    """
+    Counts the symbols a symbol overview of a file or directory would return, allowing you to estimate
+    the scope of the overview before requesting it.
+    """
+
+    def apply(self, relative_path: str, depth: int = 1, max_answer_chars: int = -1) -> str:
+        """
+        Use this tool to count the symbols that a symbol overview (see get_symbols_overview) of the given file
+        or directory would return, enabling you to estimate the scope of the overview before requesting it.
+
+        For a directory, the counts for the directory as a whole are reported together with those of each
+        direct subdirectory and file, which allows you to select a suitably sized subdirectory.
+        Call this before requesting the overview of a directory, unless you already know the scope of what
+        is contained in it.
+
+        :param relative_path: the relative path to the file or directory to count the symbols of
+        :param depth: the maximum depth level to count for; counts are reported for the levels 0..depth.
+            Note that a symbol overview uses depth 1 by default for java and kotlin files and 0 for other files.
+            Default 1.
+        :param max_answer_chars: if the result is longer than this number of characters, a shortened result is returned.
+            -1 means the default value from the config will be used.
+            Don't adjust unless there is really no other way to get the information required for the task.
+        :return: a JSON object with the symbol counts of the path and of its direct children.
+        """
+        return self._api().count_symbols(relative_path, depth=depth, max_answer_chars=max_answer_chars).represent()
 
 
 class FindSymbolTool(Tool, ToolMarkerSymbolicRead, LspApiMixin):

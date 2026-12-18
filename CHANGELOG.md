@@ -44,6 +44,11 @@ Status of the `main` branch. Changes prior to the next official version change w
   - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
     associated `project.yml` is present. 
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
+  - `get_symbols_overview` now also accepts directory paths, returning the symbols of all analyzable files
+    in the directory tree, grouped by file. Since such an overview can be very large, the new tool
+    `count_symbols` reports how many symbols an overview of a file or directory would return (per depth
+    level and per direct subdirectory/file), and agents are instructed to call it before requesting the
+    overview of a directory. Symbol overviews of directories merge the results of all active language servers. Issue #1412.
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
