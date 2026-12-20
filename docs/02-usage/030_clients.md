@@ -899,6 +899,52 @@ ZCode supports lifecycle hooks with the same event names as Claude Code (`Sessio
   against a live ZCode session, so start with an unscoped matcher and narrow it if ZCode's permission
   prompts turn out to fire on non-Serena tools too.
 
+## OpenCode (CLI and Desktop)
+
+The OpenCode CLI and Desktop app use the same configuration. Start the CLI in your repository
+or open that repository in Desktop.
+
+Add the Serena entry below to your [OpenCode configuration](https://opencode.ai/docs/config/#locations).
+
+- For one project, use `opencode.json` or `opencode.jsonc` in the repository root.
+- For all your projects, use `~/.config/opencode/opencode.json` or `~/.config/opencode/opencode.jsonc`.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "serena": {
+        "type": "local",
+        "codemode": false,
+        "command": [
+          "serena",
+          "start-mcp-server",
+          "--context", "opencode",
+          "--project-from-cwd"
+        ]
+      }
+    }
+  }
+}
+```
+
+For OpenCode v1, place the `serena` entry directly under `mcp` and omit `codemode`.
+See the [OpenCode MCP documentation](https://opencode.ai/docs/mcp-servers/) for configuration details.
+
+OpenCode starts Serena over stdio from the workspace directory. The `--project-from-cwd` flag activates
+the current repository with either configuration location. Serena uses the agent interface selected in its
+configuration. In tools mode, the `opencode` context keeps Serena's semantic navigation and symbol-level
+editing tools available alongside OpenCode's built-in file, text search, and shell tools. In REPL mode,
+Serena's file and search functions remain available for scripts.
+
+If OpenCode cannot find `serena` on its PATH, use the absolute path to the executable as the first
+item in `command`. This can be necessary when launching Desktop from the operating system.
+
+Start a new CLI or Desktop session in the repository and ask the agent to read Serena's initial instructions
+and find a symbol in your project using Serena. You can also check the server status with `opencode mcp list`
+from the repository.
+
 ## Other Clients
 
 For other clients, follow the [general instructions](#clients-general-instructions) above to set up Serena as an MCP server.
@@ -910,8 +956,7 @@ There are many terminal-based coding assistants that support MCP servers, such a
  * [Gemini-CLI](https://github.com/google-gemini/gemini-cli), 
  * [Qwen3-Coder](https://github.com/QwenLM/Qwen3-Coder),
  * [rovodev](https://community.atlassian.com/forums/Rovo-for-Software-Teams-Beta/Introducing-Rovo-Dev-CLI-AI-Powered-Development-in-your-terminal/ba-p/3043623),
- * [OpenHands CLI](https://docs.all-hands.dev/usage/how-to/cli-mode),
- * [opencode](https://github.com/sst/opencode) and
+ * [OpenHands CLI](https://docs.all-hands.dev/usage/how-to/cli-mode), and
  * [CodeBuddy-Code](https://www.codebuddy.cn/cli/).
 
 They generally benefit from the symbolic tools provided by Serena. You might want to customize some aspects of Serena
