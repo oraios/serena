@@ -3,6 +3,8 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
+    while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: the symbolic-tool reminder hooks no longer block Claude Code tool calls with `permissionDecision: deny`; they remain non-blocking reminders while genuine denies (e.g. plan mode) are unchanged (#2251)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
@@ -11,6 +13,12 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Add new modes `ext-full` and `ext-readonly` to conveniently enable external project access when using
     the REPL interface.
   - Remove unnecessary sections from Claude Code system prompt override, which will be phased out (#2259)
+  - Improve initial instructions for REPL mode in order to make clear that functionality is centrally 
+    provided through the `serena_repl` tool, which should be loaded immediately.
+    This applies, in particular, to Claude Code with single-project activation at startup in combination
+    with tool search, as the REPL's scope is provided in the REPL tool's description rather than
+    the project activation message/initial instructions in this case, with the tool's description 
+    being loaded lazily.
   - Fix: `planning` mode now correctly excludes all editing tools/functions (#2210)
   - Fix: `read_file`, `search_for_pattern` and `replace_in_files` failed with a `UnicodeDecodeError` on a
     project file whose encoding differs from the project's configured `encoding` (e.g. a UTF-16 file saved
@@ -32,13 +40,27 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Performance: the symbol caches were rewritten in full after every tool call that fetched new symbols,
     which takes noticeable time for large projects; they are now saved at most every 30 s, and always when
     language servers are stopped or restarted
+  - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
+    conversation, although the Serena Instructions Manual was still in context (#2293)
+  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
+    associated `project.yml` is present. 
+  - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
 
+* Tools:
+  - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+
 * Language Servers:
+  - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
+  - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
+  - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
+    include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
+    shown removed it, and the tool still returned `OK`. Expressions that merely end before a binding's `;`
+    (e.g. the lambda in `f = x: x;`) no longer take the semicolon either.
   - Fix: detect Elixir installed via a Windows batch launcher
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the
@@ -74,6 +96,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: every line a language server wrote to stderr was followed by an empty line in Serena's log
   - BSL: upgrade to bsl-language-server 1.0.7; wait for the server's initial indexing instead
     of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
+  - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
+    so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
@@ -147,6 +171,13 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Source files now carry `SPDX-License-Identifier` headers
   - Contributions require acceptance of the new Contributor License Agreement (`CLA.md`), enforced via CLA assistant;
     see `CONTRIBUTING.md`
+* Tools:
+  - `find_implementations` on a class or interface for which the server reports no implementations now returns
+    its direct subtypes from the server's type hierarchy (`textDocument/prepareTypeHierarchy` +
+    `typeHierarchy/subtypes`), instead of `[]` — pyright and pyrefly answer `textDocument/implementation` for
+    methods only.
+  - Add `find_type_hierarchy` (optional tool): the direct subtypes or supertypes of a class/interface over the
+    language server's type hierarchy, one level per call.
 
 * General:
   - **Introducing the Serena REPL**:   
@@ -352,6 +383,14 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Bump the bundled pyrefly to 1.2.0: 1.1.1 advertises `workspace/willRenameFiles` but answers it with `null`;
     1.2.0 answers with the import edits (measured on the Python test repo: the two absolute importers of a
     renamed module; a relative import of it, `from .models import`, is not rewritten by either)
+  - The Python servers (pyright, basedpyright, ty, pyrefly) and the TypeScript server advertise the
+    `textDocument.typeHierarchy` client capability.
+  - Extensionless scripts are routed to their language by the shebang line (`#!/usr/bin/env python3`,
+    `#!/bin/bash`, ...): `FilenameMatcher.is_relevant_file(path)` sniffs an existing file without an extension for
+    the interpreters a language declares (Python, Bash, Ruby, Perl), and the places that hold a path — the source
+    file gathering, the ignore checks, the language detection — ask it, so `dev`- and `bin/`-style scripts are
+    seen by the symbol index and the tools instead of being invisible. `is_relevant_filename` keeps its contract:
+    decided by the name alone, no file is read.
   - Fix: TypeScript and VTS now disable automatic type acquisition as intended, while VTS
     preserves explicit user settings across initialization and configuration requests (#1989)
     VTS initialization options now override defaults per top-level key rather than replacing the
