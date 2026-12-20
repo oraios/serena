@@ -3,6 +3,8 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
+    while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)
@@ -39,12 +41,19 @@ Status of the `main` branch. Changes prior to the next official version change w
     language servers are stopped or restarted
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
+  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
+    associated `project.yml` is present. 
+  - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
 
+* Tools:
+  - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+
 * Language Servers:
+  - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: concurrent Kotlin language servers (e.g. Kotlin LSP 271) now keep their index inside their own project
     cache directory (so the index may be rebuilt once), avoiding index lock errors (#2266)
   - Fix: skip directories when discovering Astro source files (#2314)
