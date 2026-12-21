@@ -194,32 +194,38 @@ class TestLanguageServerFileSystemSyncStrategy:
 
         assert config.determine_ls_file_system_sync_strategy(self._project_config(None)) == LanguageServerFileSystemSyncStrategy.NONE
 
-    def test_project_strategy_roundtrips_through_yaml(self):
-        project_config = self._project_config(LanguageServerFileSystemSyncStrategy.NONE)
-        data = project_config._to_yaml_dict()
-
-        assert data["ls_file_system_sync_strategy"] == "none"
-        assert (
-            ProjectConfig._from_dict(data, local_override_keys=[]).ls_file_system_sync_strategy == LanguageServerFileSystemSyncStrategy.NONE
-        )
-
-    def test_invalid_project_strategy_is_rejected(self):
-        data = self._project_config(None)._to_yaml_dict()
-        data["ls_file_system_sync_strategy"] = "invalid"
-
-        with pytest.raises(ValueError, match="Invalid ls_file_system_sync_strategy"):
-            ProjectConfig._from_dict(data, local_override_keys=[])
-
-    def test_project_local_strategy_is_loaded(self, tmp_path):
+    @pytest.fixture
+    def project_yml(self, tmp_path: Path) -> Path:
         serena_dir = tmp_path / SERENA_MANAGED_DIR_NAME
         serena_dir.mkdir()
-        (serena_dir / "project.yml").write_text('project_name: "test"\nlanguages: ["python"]\n')
-        (serena_dir / "project.local.yml").write_text("ls_file_system_sync_strategy: none\n")
+        path = serena_dir / "project.yml"
+        path.write_text("project_name: test\nlanguage_servers: [python]\n", encoding="utf-8")
+        return path
 
-        project_config = ProjectConfig.load(tmp_path, SerenaConfig())
+    def test_project_strategy_roundtrips_through_yaml(self, tmp_path: Path, project_yml: Path) -> None:
+        self._project_config(LanguageServerFileSystemSyncStrategy.NONE).save(str(project_yml))
 
-        assert project_config.ls_file_system_sync_strategy == LanguageServerFileSystemSyncStrategy.NONE
-        assert "ls_file_system_sync_strategy" in project_config._local_override_keys
+        assert load_yaml(str(project_yml))["ls_file_system_sync_strategy"] == "none"
+        assert ProjectConfig.load(tmp_path, SerenaConfig()).ls_file_system_sync_strategy == LanguageServerFileSystemSyncStrategy.NONE
+
+    def test_invalid_project_strategy_is_rejected(self, tmp_path: Path, project_yml: Path) -> None:
+        with project_yml.open("a", encoding="utf-8") as file:
+            file.write("ls_file_system_sync_strategy: invalid\n")
+
+        with pytest.raises(ValueError, match="Invalid ls_file_system_sync_strategy"):
+            ProjectConfig.load(tmp_path, SerenaConfig())
+
+    def test_project_local_strategy_remains_local_on_save(self, tmp_path: Path, project_yml: Path) -> None:
+        self._project_config(LanguageServerFileSystemSyncStrategy.FULL).save(str(project_yml))
+        local_yml = project_yml.with_name("project.local.yml")
+        local_yml.write_text("ls_file_system_sync_strategy: none\n", encoding="utf-8")
+
+        config = ProjectConfig.load(tmp_path, SerenaConfig())
+        assert config.ls_file_system_sync_strategy == LanguageServerFileSystemSyncStrategy.NONE
+        config.save(str(project_yml))
+
+        assert load_yaml(str(project_yml))["ls_file_system_sync_strategy"] == "full"
+        assert load_yaml(str(local_yml))["ls_file_system_sync_strategy"] == "none"
 
 
 class TestProjectConfigLanguageBackend:

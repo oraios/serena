@@ -7,6 +7,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -376,6 +377,27 @@ class LanguageServerManager:
         with LogTime("File system synchronization", logger=log):
             return self._file_change_notifier.poll_and_notify()
 
+    def send_project_file_events(self, events: list["LanguageServerFileChangeEvent"]) -> None:
+        """
+        Notifies managed language servers of the given events, which are assumed to have happened in the project.
+
+        :param events: the file change events to send
+        """
+        self._file_change_notifier.notify_external_events(events)
+
+
+@dataclass
+class LanguageServerFileChangeEvent:
+    """
+    Represents a file-related event that occurred in the project and should be sent to the language servers.
+    """
+
+    relative_path: str
+    """
+    the relative path within the project that changed
+    """
+    change_type: FileChangeType
+
 
 class LanguageServerFileChangeNotifier:
     """
@@ -386,9 +408,9 @@ class LanguageServerFileChangeNotifier:
         self._project = project
         self._language_server_manager = language_server_manager
         if project.ls_file_system_sync_strategy == LanguageServerFileSystemSyncStrategy.FULL:
-            self._event_detector: _LanguageServerFileChangeEventDetector = _FullLanguageServerFileChangeEventDetector(project)
+            self._event_detector: LanguageServerFileChangeEventDetector = LanguageServerFileChangeEventDetectorFullTraversal(project)
         elif project.ls_file_system_sync_strategy == LanguageServerFileSystemSyncStrategy.NONE:
-            self._event_detector = _DisabledLanguageServerFileChangeEventDetector()
+            self._event_detector = LanguageServerFileChangeEventDetectorNone()
         else:
             raise ValueError(f"Unsupported language-server file-system synchronization strategy: {project.ls_file_system_sync_strategy}")
 
@@ -399,9 +421,8 @@ class LanguageServerFileChangeNotifier:
 
     def poll_and_notify(self) -> int:
         """
-        Detects source files that were changed, created or deleted on disk since the last call
-        and notifies every running language server managed for this project via the LSP
-        ``workspace/didChangeWatchedFiles`` notification.
+        Detects source file that were changed, created or deleted on disk since the last call
+        and notifies every language server of the respective events.
 
         This exists because Serena's own file and symbol tools notify the language server inline
         (via didOpen/didChange/didClose) when they edit a file, but edits made through any other
@@ -411,18 +432,32 @@ class LanguageServerFileChangeNotifier:
         :return: the number of change events sent (0 if nothing changed, if no language server is
             running yet, or while full synchronization establishes its baseline).
         """
-        events = self._event_detector.get_events()
-
+        events = self._event_detector.detect_events()
         if not events:
             return 0
+        else:
+            self._notify(events)
+            return len(events)
 
-        # create the change didChangeWatchedFiles notification
+    def notify_external_events(self, events: list[LanguageServerFileChangeEvent]) -> None:
+        """
+        Notifies the language servers of any file changes that were explicitly reported externally, i.e. outside of the
+        instance's own event detection.
+        """
+        self._event_detector.register_external_events(events)
+        self._notify(events)
+
+    def _notify(self, events: list[LanguageServerFileChangeEvent]) -> None:
+        # create parameters for the didChangeWatchedFiles notification
         changes: list[FileEvent] = [
-            {"uri": Path(self._project.project_root, rel_path).resolve().as_uri(), "type": change_type} for rel_path, change_type in events
+            {"uri": Path(self._project.project_root, e.relative_path).resolve().as_uri(), "type": e.change_type} for e in events
         ]
         params: DidChangeWatchedFilesParams = {"changes": changes}
-        created_paths = [rel_path for rel_path, change_type in events if change_type == FileChangeType.Created]
 
+        # determine paths of newly created files
+        created_paths = [e.relative_path for e in events if e.change_type == FileChangeType.Created]
+
+        # notify all language servers of the changes
         for ls in self._language_server_manager.iter_running_language_servers():
             # send the didChangeWatchedFiles notification to the language server
             try:
@@ -449,27 +484,33 @@ class LanguageServerFileChangeNotifier:
                 except Exception as e:
                     log.error(f"Failed to refresh newly created file {rel_path!r} in language server", exc_info=e)
 
-        return len(events)
 
-
-class _LanguageServerFileChangeEventDetector(ABC):
+class LanguageServerFileChangeEventDetector(ABC):
     """Detects source-file changes made outside Serena."""
 
     @abstractmethod
-    def get_events(self) -> list[tuple[str, FileChangeType]]:
+    def detect_events(self) -> list[LanguageServerFileChangeEvent]:
         """
-        Gets source-file changes since the previous call.
+        Detects file changes since the previous call.
 
-        :return: pairs containing each changed file's project-relative path and change type.
+        :return: list of events
+        """
+
+    @abstractmethod
+    def register_external_events(self, events: list[LanguageServerFileChangeEvent]) -> None:
+        """
+        Registers file changes that were reported externally, i.e. outside of the instance's own event detection,
+        adapting the internal state of the detector accordingly.
+
+        :param events: the file change events to register
         """
 
 
-class _FullLanguageServerFileChangeEventDetector(_LanguageServerFileChangeEventDetector):
-    """Detects source-file changes by comparing full file-system snapshots.
+class LanguageServerFileChangeEventDetectorFullTraversal(LanguageServerFileChangeEventDetector):
+    """
+    Detects source file changes by comparing full file system snapshots.
 
-    The snapshots contain exactly the files returned by the project's source-file discovery, so no
-    separate file-discovery logic has to be kept in sync. Creating a snapshot requires a directory
-    walk and one ``os.stat`` call per tracked file.
+    The snapshots contain exactly the files returned by the project's source file discovery.
     """
 
     def __init__(self, project: "Project") -> None:
@@ -477,7 +518,7 @@ class _FullLanguageServerFileChangeEventDetector(_LanguageServerFileChangeEventD
         self._last_seen_mtimes: dict[str, float] | None = None
         self._lock = threading.Lock()
 
-    def get_events(self) -> list[tuple[str, FileChangeType]]:
+    def detect_events(self) -> list[LanguageServerFileChangeEvent]:
         # gather the current source-file snapshot
         current: dict[str, float] = {}
         for source_file in self._project.gather_source_files():
@@ -495,20 +536,44 @@ class _FullLanguageServerFileChangeEventDetector(_LanguageServerFileChangeEventD
             if previous is None:
                 return []
 
-            events: list[tuple[str, FileChangeType]] = []
+            events: list[LanguageServerFileChangeEvent] = []
             for rel_path, mtime in current.items():
                 prev_mtime = previous.get(rel_path)
                 if prev_mtime is None:
-                    events.append((rel_path, FileChangeType.Created))
+                    events.append(LanguageServerFileChangeEvent(rel_path, FileChangeType.Created))
                 elif mtime > prev_mtime:
-                    events.append((rel_path, FileChangeType.Changed))
-            events.extend((rel_path, FileChangeType.Deleted) for rel_path in previous if rel_path not in current)
+                    events.append(LanguageServerFileChangeEvent(rel_path, FileChangeType.Changed))
+            events.extend(
+                LanguageServerFileChangeEvent(rel_path, FileChangeType.Deleted) for rel_path in previous if rel_path not in current
+            )
 
         return events
 
+    def register_external_events(self, events: list[LanguageServerFileChangeEvent]) -> None:
+        with self._lock:
+            if self._last_seen_mtimes is None:
+                return
+            for event in events:
+                try:
+                    relative_path = self._project.normalise_relative_path(event.relative_path)
+                    if event.change_type == FileChangeType.Created or event.change_type == FileChangeType.Changed:
+                        if self._project.is_ignored_path(relative_path, ignore_non_source_files=True, is_file=True):
+                            continue
+                        stat = os.stat(os.path.join(self._project.project_root, relative_path))
+                        self._last_seen_mtimes[relative_path] = stat.st_mtime
+                    elif event.change_type == FileChangeType.Deleted:
+                        self._last_seen_mtimes.pop(relative_path, None)
+                except Exception as e:
+                    log.warning(f"Failed to register external file change event for {event.relative_path}: {e}", exc_info=e)
 
-class _DisabledLanguageServerFileChangeEventDetector(_LanguageServerFileChangeEventDetector):
-    """Disables detection of source-file changes made outside Serena."""
 
-    def get_events(self) -> list[tuple[str, FileChangeType]]:
+class LanguageServerFileChangeEventDetectorNone(LanguageServerFileChangeEventDetector):
+    """
+    A dummy detector, which does not detect any changes and does not maintain any state.
+    """
+
+    def detect_events(self) -> list[LanguageServerFileChangeEvent]:
         return []
+
+    def register_external_events(self, events: list[LanguageServerFileChangeEvent]) -> None:
+        pass

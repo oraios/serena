@@ -3,7 +3,6 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
-  - Fix: `create_text_file` now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
@@ -56,6 +55,11 @@ Status of the `main` branch. Changes prior to the next official version change w
   - `ext` facade:
     - Auto-register a project if a path is given and an  associated `project.yml` is present.
     - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
+  - `create_text_file`: 
+    - The tool now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) 
+      and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
+    - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
+      synchronisation is disabled for the LSP backend
 
 * Language Servers:
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
