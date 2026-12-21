@@ -46,8 +46,9 @@ In this case, a workaround is to provide the full path to the `serena` executabl
 
 **Serena's tools not being used**.
 With some clients, you may experience that Serena's tools are not being used.
-This is mainly due to problems in the client itself (like a poorly implemented tool discovery). To counteract this,
-Serena comes with a set of commands that can be used in _hooks_. See the sections on hooks for Claude Code and VSCode below.
+First, ask the agent to activate your project and read Serena's initial instructions. If you want to enforce
+Serena usage more rigorously, optional hooks can provide reminders and other controls. Hooks are not generally
+recommended as part of the standard setup; see the client-specific subsections below for configuration examples.
 
 **Environment Variables**.
 Some language servers may require additional environment variables to be set (e.g. F# on macOS with Homebrew),
@@ -106,27 +107,7 @@ To set up the Serena MCP server for Claude Code, you can simply run this command
 
     serena setup claude-code
 
-Find manual setup instructions as well as workarounds for Claude Code's recent regressions pertaining to (external) tool use below.
-
-:::{attention}
-Recent updates to Claude Code (CC) and to the Opus line of models resulted in drastically reduced
-adherence to instructions pertaining to Serena's tools.
-
-After extensive analysis, we identified part of the reason to be very long and detailed
-tool descriptions for built-in tools and parts of the default system prompt. 
-The descriptions of CC's system tools take almost 16k tokens, cannot be adjusted by the user,
-and introduce a very strong bias towards internal tools, making it almost impossible to convince Opus 4.7 to use Serena.
-
-As a workaround, we crafted a system prompt that counteracts this bias.
-When using Serena, we highly recommend that you start CC as 
-
-```shell
-claude --system-prompt="$(serena prompts print-cc-system-prompt-override)"
-```
-
-You can also consider adding the content of `serena cc-system-prompt-override` to your `CLAUDE.md` files,
-but the effect be insufficient for counteracting Claude Code's bias towards internal tools.
-:::
+### Manual Setup
 
 **Global Configuration**. To add the Serena MCP server for all your projects, use the user-level configuration of claude code and the `--project-from-cwd` flag:
 
@@ -146,22 +127,17 @@ Confirm that Claude Code is connected to Serena by running the `/mcp` command an
 If Serena fails to start fast enough, you should set `MCP_TIMEOUT` to a sufficiently high value
 (e.g. by adding `export MCP_TIMEOUT=60000` to your shell profile)
 
-**Hooks.**
-Due to recent changes (especially dynamic tool loading) in Claude Code, the agent will often fail to make proper use
-of Serena's tools, either by failing to load them in the beginning or by forgetting the instructions in a long session
-(a behavior known as agent drift). To counteract this, we provide reminder hooks. We **strongly recommend** setting
-up the hooks as below (or a variation thereof) for optimal performance of Serena in Claude Code.
+### Optional Hooks
+
+Hooks let you enforce Serena usage more rigorously, for example by reminding the agent to use Serena's
+symbolic tools during long sessions. They are optional and are not generally recommended for standard use.
 
 :::{note}
-While recommended, hooks are an **alpha feature**. Provide feedback via the [GitHub issue tracker](https://github.com/oraios/serena/issues) if you encounter any issues.
+Hooks are an **alpha feature**. Provide feedback via the [GitHub issue tracker](https://github.com/oraios/serena/issues) if you encounter any issues.
 :::
 
-To set up hooks, add the following to your Claude Code settings file
+Include only the hooks you want. Add the following to your Claude Code settings file
 (`.claude/settings.json` in your project directory, or `~/.claude/settings.json` globally):
-
-All hooks below are opt-in — include only the ones you want. Add the following to your
-Claude Code settings file (`.claude/settings.json` in your project directory, or
-`~/.claude/settings.json` globally):
 
 ```json
 {
@@ -215,7 +191,8 @@ Claude Code settings file (`.claude/settings.json` in your project directory, or
 The hooks will:
 
 - **`remind`**: Nudge the agent to use Serena's symbolic tools when it makes too many consecutive
-  `grep` or `read_file` calls without using any Serena tools in between.
+  `grep` or `read_file` calls without using any Serena tools in between. Searches and source-file reads
+  run via the `Bash` tool (as native Claude Code installations do) are counted as well.
 - **`activate`**: Prompt the agent to activate the project and read Serena's instructions at session start.
 - **`cleanup`**: Clean up hook session data when the session ends.
 - **`auto-approve`**: Auto-approve Serena tool calls whenever Claude Code is in a permissive
@@ -224,6 +201,52 @@ The hooks will:
 
 For more details on Claude Code's hook system, see the
 [Claude Code hooks documentation](https://code.claude.com/docs/en/hooks).
+
+## DeepSeek Harness (DSH)
+
+Connect Serena as an MCP server using the [general instructions](#clients-general-instructions).
+
+### Optional Hooks
+
+To enforce Serena usage more rigorously, DSH can run Serena's hooks through its Claude Code-compatible
+hooks bridge. Install and enable
+`@deepseek-ai/dsh-hooks-claude-code`, then configure the bridge with the path to the hooks file. For example,
+add the following plugin entry to the DSH Cordis configuration (the exact file location depends on your DSH setup):
+
+```yaml
+- dsh-hooks-claude-code:
+    # Use an absolute path; relative paths resolve against DSH's process launch directory.
+    configPath: /absolute/path/to/.dsh/hooks.json
+```
+
+The bridge accepts either a bare event map or a settings file with a top-level `hooks` key. Create the file at the
+absolute path used above with the following content:
+
+```json
+{
+  "SessionStart": [{
+    "matcher": "",
+    "hooks": [{ "type": "command", "command": "serena-hooks activate --client dsh" }]
+  }],
+  "PreToolUse": [{
+    "matcher": "",
+    "hooks": [{ "type": "command", "command": "serena-hooks remind --client dsh" }]
+  }],
+  "Stop": [{
+    "matcher": "",
+    "hooks": [{ "type": "command", "command": "serena-hooks cleanup --client dsh" }]
+  }]
+}
+```
+
+The DSH bridge uses `SessionStart`, `PreToolUse`, and `Stop`; therefore Serena maps cleanup to `Stop` because
+DSH does not currently expose a separate `SessionEnd` event. Serena's DSH output follows the same
+`hookSpecificOutput` shape as Claude Code, so the bridge can consume `permissionDecision` and
+`permissionDecisionReason` without a client-specific wrapper. The bridge supports deny/ask responses for
+`PreToolUse`, but does not use Claude Code's `allow` response for pre-approval, so Serena's `auto-approve`
+hook is intentionally not configured for DSH. Native `Bash` search/read commands are classified the same
+way as Claude Code's Grep/Read tools (gated on the `Bash` tool name so unrelated MCP tools with a
+`command` parameter are not counted).
 
 ## VSCode
 
@@ -246,12 +269,11 @@ In both cases, proceed to enter Serena as the name, then select either global or
 **Verification.**
 You should be able to see Serena in the tools overview in the AI Chat window.
 
-**Hooks.**
-Due to recent changes (especially dynamic tool loading) in VSCode, the agent will often fail to make proper use
-of Serena's tools, either by failing to load them in the beginning or by forgetting the instructions in a long session
-(a behaviour known as agent drift). To counteract this, we provide reminder hooks. We **strongly recommend** setting
-up the hooks as below (or a variation thereof) for optimal performance of Serena in VSCode.
+(vscode-hooks)=
+### Optional Hooks
 
+If you want to enforce Serena usage more rigorously, you can configure hooks to remind the agent to use
+Serena's symbolic tools and prompt project activation. These hooks are optional.
 
 The hooks will:
 
@@ -296,10 +318,13 @@ Use the interactive `/mcp add` slash command, choose Serena as the name, STDIO a
 `serena start-mcp-server --context=copilot-cli --project-from-cwd` as command. Copilot CLI will immediately notify you
 that Serena is running if everything is set up correctly or display an error otherwise.
 
-You should add the same **hooks** as in VSCode (see above) if Copilot CLI didn't pick them up automatically.
+### Optional Hooks
+
+For stricter Serena usage, you can use the same [optional hooks as in VSCode](#vscode-hooks)
+if Copilot CLI did not pick them up automatically.
 
 
-## Codex (CLI and App)
+## Codex (CLI and via ChatGPT App)
 
 You can simply run `serena setup codex`.
 
@@ -318,17 +343,41 @@ The Codex app does not start a session in the project's directory, so when using
 asking Codex to "Activate the current dir as project using serena" at the start of each session (though Codex might
 do this automatically).
 
-**Hooks.**
-Codex supports lifecycle hooks; see the
-[Codex hooks documentation](https://developers.openai.com/codex/hooks) for details. To enable
-Serena's hooks for Codex, add this feature flag to `~/.codex/config.toml`:
+### SessionStart Hook
 
-```toml
-[features]
-codex_hooks = true
+For Codex users who consistently work with Serena, we recommend the `SessionStart` hook to bootstrap Serena: it prompts the agent to activate
+its project and read Serena's instructions when a session starts or resumes. This handles the manual
+activation step described above.
+
+See the [Codex hooks documentation](https://developers.openai.com/codex/hooks) for details. Create
+`~/.codex/hooks.json` with the following content, or merge this entry into your existing hooks configuration:
+
+```json
+{
+    "hooks": {
+        "SessionStart": [
+            {
+                "matcher": "startup|resume",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks activate --client=codex",
+                        "statusMessage": "Activating Serena project",
+                        "timeout": 5
+                    }
+                ]
+            }
+        ]
+    }
+}
 ```
 
-Then create `~/.codex/hooks.json` with the following content:
+### Optional Full Hook Configuration
+
+If you want to enforce Serena usage more rigorously, the configuration below adds tool-use reminders,
+reminder counter resets, plan-mode controls, and cleanup. These additional hooks are optional and are
+not generally recommended for standard use. Use this configuration in place of the minimal configuration
+above; it already includes the `SessionStart` hook.
 
 ```json
 {
@@ -339,7 +388,20 @@ Then create `~/.codex/hooks.json` with the following content:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "serena-hooks remind --client=codex"
+                        "command": "serena-hooks remind --client=codex",
+                        "statusMessage": "Checking Serena tool usage",
+                        "timeout": 5
+                    }
+                ]
+            },
+            {
+                "matcher": "^mcp__serena__",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks plan-guard --client=codex",
+                        "statusMessage": "Checking Serena plan-mode permissions",
+                        "timeout": 5
                     }
                 ]
             }
@@ -361,7 +423,21 @@ Then create `~/.codex/hooks.json` with the following content:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "serena-hooks activate --client=codex"
+                        "command": "serena-hooks activate --client=codex",
+                        "statusMessage": "Activating Serena project",
+                        "timeout": 5
+                    }
+                ]
+            }
+        ],
+        "UserPromptSubmit": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "serena-hooks plan-context --client=codex",
+                        "statusMessage": "Applying Serena plan context",
+                        "timeout": 5
                     }
                 ]
             }
@@ -371,7 +447,9 @@ Then create `~/.codex/hooks.json` with the following content:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "serena-hooks cleanup --client=codex"
+                        "command": "serena-hooks cleanup --client=codex",
+                        "statusMessage": "Cleaning up Serena hook state",
+                        "timeout": 3
                     }
                 ]
             }
@@ -380,13 +458,39 @@ Then create `~/.codex/hooks.json` with the following content:
 }
 ```
 
+These timeout values are specific to Codex. Without an explicit timeout, Codex allows most hooks
+to run for 600 seconds, so the five-second reminder and activation timeouts prevent a stuck hook
+from blocking a `Bash` call or session startup for that entire default. `SessionEnd` instead
+defaults to one second and supports at most three seconds, so the cleanup hook uses that maximum.
+Codex reports timed-out commands as hook failures. Other clients may have different timeout
+behaviour; in particular, the Grok cleanup example below intentionally remains at five seconds.
+
 The `SessionEnd` cleanup hook requires Codex 0.145.0 or newer. Older Codex versions only support
 `Stop` for cleanup, which currently has a [known compatibility issue](https://github.com/oraios/serena/issues/1533).
 If you still configure it, replace `SessionEnd` with `Stop` in the example above. Configure cleanup
 under exactly one of these events, never both: `Stop` runs after every turn, while `SessionEnd` runs
 when Codex tears down the root thread.
 
-The hooks will:
+Each Codex event maps to one Serena hook command:
+
+| Codex event | Serena command | When it runs |
+| --- | --- | --- |
+| `PreToolUse` with matcher `Bash` | `serena-hooks remind` | Before a shell command, to detect drift from Serena's symbolic tools |
+| `PreToolUse` with matcher `^mcp__serena__` | `serena-hooks plan-guard` | Before a Serena MCP tool call, to block edit-capable tools in plan mode |
+| `SessionStart` with matcher `startup\|resume` | `serena-hooks activate` | When a session starts or resumes, to prompt project activation |
+| `UserPromptSubmit` | `serena-hooks plan-context` | Before each prompt, to add read-only Serena guidance in plan mode |
+| `SessionEnd` | `serena-hooks cleanup` | When Codex tears down the root thread, to clean up hook session data |
+
+The distinct `statusMessage` values make the five kinds of hook activity distinguishable while
+they run.
+
+The reminder hook's `PreToolUse` matcher is intentionally restricted to `Bash`. It tracks
+shell-based grep and code-file reads, so running it for every tool call is unnecessary. The separate
+plan guard targets Serena MCP calls. While Codex reports `permission_mode: "plan"`, it blocks every
+Serena tool marked as edit-capable, including memory-writing and shell-command tools, while leaving
+read-only tools available. Both plan hooks evaluate the current event without retaining mode state,
+so they become silent and editing is available again as soon as Codex leaves plan mode; Serena's MCP
+server does not need to restart.
 
 - **`activate`**: Prompt the agent to activate the current project and read Serena's instructions
   when a Codex session starts or resumes.
@@ -401,6 +505,19 @@ grep and code-file reads, so running it for every tool call is unnecessary. That
 `mcp__serena__*` tool names, though, so it cannot also perform the counter reset on Serena tool use
 the way it does for clients whose `PreToolUse` hook observes every tool call. The separate `reset`
 hook above, matched to `PostToolUse` on Serena's own tools, covers that case for Codex instead.
+
+#### Diagnosing opaque Codex hook failures
+
+Codex may report that a hook failed without identifying the configured command or showing enough
+of its output to diagnose the cause. [Codex issue #27052](https://github.com/openai/codex/issues/27052)
+tracks richer hook failure diagnostics. Use Codex's `/hooks` command first to inspect hook sources,
+trust state, and enabled hooks.
+
+While that issue remains open, an advanced local wrapper can add an inner timeout and capture a
+bounded, redacted tail of stdout and stderr. Keep wrappers out of the standard setup: they add
+another script and executable path, platform-specific timeout behaviour, log rotation and redaction
+concerns, and another hook definition hash to review and trust. Such wrappers work around Codex's
+diagnostic limitations; Serena does not require them.
 
 ## Grok
 
@@ -438,9 +555,10 @@ modal to inspect, refresh, enable, or disable configured MCP servers.
 Grok can also load existing Claude Code MCP configuration. If you previously ran `serena setup claude-code`,
 Serena may already appear in Grok, but it will use the `claude-code` context instead of the dedicated `grok` context.
 
-### Hooks
+### Optional Hooks
 
-Grok supports lifecycle hooks; see Grok's bundled hooks documentation for details. To enable Serena's hooks
+For stricter Serena usage, you can optionally configure Grok's lifecycle hooks; see Grok's bundled
+hooks documentation for details. To enable Serena's hooks
 for Grok globally, create `~/.grok/hooks/serena-hooks.json` with the following content. For a single project,
 create `.grok/hooks/serena-hooks.json` in that project instead; note that Grok loads project-scoped hooks
 only after you have trusted the project for hook execution (via Grok's `/hooks-trust` command).
@@ -652,9 +770,9 @@ codebuddy mcp add serena -- serena start-mcp-server --context codebuddy --projec
 
 Confirm that CodeBuddy is connected to Serena by running the `/mcp` command and reconnecting if necessary.
 
-### Hooks
+### Optional Hooks
 
-CodeBuddy supports the same hook system as Claude Code. To set up hooks, add the following to your CodeBuddy settings file (`.codebuddy/settings.json` in your project directory, or `~/.codebuddy/settings.json` globally):
+CodeBuddy supports the same hook system as Claude Code. If you want to enforce Serena usage more rigorously, add the following to your CodeBuddy settings file (`.codebuddy/settings.json` in your project directory, or `~/.codebuddy/settings.json` globally):
 
 ```json
 {
@@ -707,7 +825,7 @@ CodeBuddy supports the same hook system as Claude Code. To set up hooks, add the
 }
 ```
 
-### Hook Descriptions
+#### Hook Descriptions
 
 - **`remind`**: Remind the agent to use Serena's tools instead of built-in `grep` and `read` tools.
 - **`activate`**: Prompt the agent to activate the project at session start and read Serena's instructions.
@@ -715,6 +833,117 @@ CodeBuddy supports the same hook system as Claude Code. To set up hooks, add the
 - **`auto-approve`**: Auto-approve Serena tool calls whenever CodeBuddy is in a permissive
   permission mode (`acceptEdits` or `auto`), so blanket approvals cover Serena's destructive
   tools (e.g. `replace_symbol_body`, `rename_symbol`) instead of prompting on every call.
+
+## ZCode
+
+Serena provides `serena-hooks` support for [ZCode](https://zcode.z.ai), Z.ai's coding agent harness. There is
+currently no `serena setup zcode` command (unlike Claude Code, CodeBuddy, Codex and Grok, ZCode does not
+document a CLI subcommand for registering an MCP server), so the MCP server has to be added manually.
+
+### Manual Setup
+
+Add Serena as an MCP server in ZCode's configuration (`~/.zcode/cli/config.json` for all workspaces, or
+`.zcode/config.json` in a project directory for that project only):
+
+```json
+{
+  "mcpServers": {
+    "serena": {
+      "enabled": true,
+      "type": "http",
+      "url": "http://127.0.0.1:9121/mcp"
+    }
+  }
+}
+```
+
+This assumes Serena is already running in [HTTP/SSE mode](streamable-http) on the given port; start it with
+`--context=zcode --project-from-cwd` for a single-project setup, or `--context=zcode` if you intend to
+activate a project from within the chat.
+
+### Optional Hooks
+
+ZCode supports lifecycle hooks with the same event names as Claude Code (`SessionStart`, `PreToolUse`,
+`Stop`, ...). If you want to enforce Serena usage more rigorously, add the following to your ZCode hooks configuration
+(`~/.zcode/cli/config.json` globally, or `.zcode/config.json` for a single project), under
+`hooks.events`, with `hooks.enabled` set to `true`:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "events": {
+      "SessionStart": [
+        { "hooks": [ { "type": "process", "command": "serena-hooks", "args": ["activate", "--client", "zcode"] } ] }
+      ],
+      "PreToolUse": [
+        { "matcher": "Read|Bash", "hooks": [ { "type": "process", "command": "serena-hooks", "args": ["remind", "--client", "zcode"] } ] }
+      ],
+      "Stop": [
+        { "hooks": [ { "type": "process", "command": "serena-hooks", "args": ["cleanup", "--client", "zcode"] } ] }
+      ]
+    }
+  }
+}
+```
+
+#### Hook Descriptions
+
+- **`activate`**: Prompt the agent to activate the project at session start and read Serena's instructions.
+- **`remind`**: Remind the agent to use Serena's tools instead of built-in read and search tools.
+- **`cleanup`**: Clean up hook session data when the session ends.
+- **`auto-approve`**: Auto-approve Serena tool calls whenever ZCode is in a permissive permission mode, so
+  blanket approvals cover Serena's destructive tools (e.g. `replace_symbol_body`, `rename_symbol`) instead
+  of prompting on every call. Wire it to `serena-hooks auto-approve --client=zcode` the same way as
+  `remind` above; the exact matcher for restricting it to Serena's own tool calls has not been confirmed
+  against a live ZCode session, so start with an unscoped matcher and narrow it if ZCode's permission
+  prompts turn out to fire on non-Serena tools too.
+
+## OpenCode (CLI and Desktop)
+
+The OpenCode CLI and Desktop app use the same configuration. Start the CLI in your repository
+or open that repository in Desktop.
+
+Add the Serena entry below to your [OpenCode configuration](https://opencode.ai/docs/config/#locations).
+
+- For one project, use `opencode.json` or `opencode.jsonc` in the repository root.
+- For all your projects, use `~/.config/opencode/opencode.json` or `~/.config/opencode/opencode.jsonc`.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "serena": {
+        "type": "local",
+        "codemode": false,
+        "command": [
+          "serena",
+          "start-mcp-server",
+          "--context", "opencode",
+          "--project-from-cwd"
+        ]
+      }
+    }
+  }
+}
+```
+
+For OpenCode v1, place the `serena` entry directly under `mcp` and omit `codemode`.
+See the [OpenCode MCP documentation](https://opencode.ai/docs/mcp-servers/) for configuration details.
+
+OpenCode starts Serena over stdio from the workspace directory. The `--project-from-cwd` flag activates
+the current repository with either configuration location. Serena uses the agent interface selected in its
+configuration. In tools mode, the `opencode` context keeps Serena's semantic navigation and symbol-level
+editing tools available alongside OpenCode's built-in file, text search, and shell tools. In REPL mode,
+Serena's file and search functions remain available for scripts.
+
+If OpenCode cannot find `serena` on its PATH, use the absolute path to the executable as the first
+item in `command`. This can be necessary when launching Desktop from the operating system.
+
+Start a new CLI or Desktop session in the repository and ask the agent to read Serena's initial instructions
+and find a symbol in your project using Serena. You can also check the server status with `opencode mcp list`
+from the repository.
 
 ## Other Clients
 
@@ -727,8 +956,7 @@ There are many terminal-based coding assistants that support MCP servers, such a
  * [Gemini-CLI](https://github.com/google-gemini/gemini-cli), 
  * [Qwen3-Coder](https://github.com/QwenLM/Qwen3-Coder),
  * [rovodev](https://community.atlassian.com/forums/Rovo-for-Software-Teams-Beta/Introducing-Rovo-Dev-CLI-AI-Powered-Development-in-your-terminal/ba-p/3043623),
- * [OpenHands CLI](https://docs.all-hands.dev/usage/how-to/cli-mode),
- * [opencode](https://github.com/sst/opencode) and
+ * [OpenHands CLI](https://docs.all-hands.dev/usage/how-to/cli-mode), and
  * [CodeBuddy-Code](https://www.codebuddy.cn/cli/).
 
 They generally benefit from the symbolic tools provided by Serena. You might want to customize some aspects of Serena
@@ -753,7 +981,7 @@ Some of the leading open source GUI applications are
 
   * [Jan](https://jan.ai/docs/mcp), 
   * [OpenHands](https://github.com/All-Hands-AI/OpenHands/),
-  * [OpenWebUI](https://docs.openwebui.com/openapi-servers/mcp) and 
+  * [OpenWebUI](https://docs.openwebui.com/features/extensibility/plugin/tools/openapi-servers/mcp) and 
   * [Agno](https://docs.agno.com/introduction/playground).
 
 These applications allow combining Serena with almost any LLM (including locally running ones) 

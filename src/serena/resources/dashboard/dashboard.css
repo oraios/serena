@@ -197,7 +197,7 @@ code, pre, kbd, samp,
 .memory-editor,
 .project-path,
 .tool-item,
-.stat-tool-name,
+.stat-bar-container,
 .execution-name,
 .execution-meta,
 .last-execution-name,
@@ -422,6 +422,21 @@ code, pre, kbd, samp,
     object-fit: contain;
 }
 
+.gold-banner-slide .banner-html {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 400px;
+    border-radius: var(--border-radius);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.gold-banner-slide:has(.banner-html) > a {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+}
+
 /* Banner Arrow Navigation */
 .banner-arrow {
     position: absolute;
@@ -501,6 +516,26 @@ code, pre, kbd, samp,
     color: var(--text-muted);
 }
 
+.dashboard-welcome p,
+.dashboard-welcome ul {
+    margin: 0 0 var(--space-4);
+    line-height: 1.6;
+}
+
+.dashboard-welcome ul {
+    padding-left: var(--space-5);
+}
+
+.dashboard-welcome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.dashboard-welcome-actions .btn {
+    white-space: normal;
+}
+
 /* Collapsible Headers */
 .collapsible-header {
     margin-top: 0;
@@ -552,6 +587,45 @@ code, pre, kbd, samp,
     padding-top: 2px;
 }
 
+.project-trust-indicator > a {
+    color: var(--log-warning);
+    font-size: 0.9em;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.project-trust-indicator > a:hover,
+.project-trust-indicator > a:focus-visible {
+    text-decoration: underline;
+}
+
+.dashboard-tooltip {
+    position: fixed;
+    z-index: 10000;
+    box-sizing: border-box;
+    width: 360px;
+    max-width: calc(100vw - 24px);
+    padding: 14px 16px;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--border-radius);
+    box-shadow: var(--shadow-elevated);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.6;
+    white-space: normal;
+}
+
+.dashboard-tooltip > span {
+    display: block;
+    margin-top: 8px;
+}
+
+.dashboard-tooltip .tooltip-hint {
+    color: var(--text-muted);
+}
+
 .config-value {
     color: var(--text-primary);
 }
@@ -601,6 +675,23 @@ code, pre, kbd, samp,
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: default;
+}
+
+.facade-block {
+    margin-bottom: 12px;
+}
+
+.facade-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+}
+
+.facade-name.disabled,
+.tool-item.disabled {
+    color: var(--text-secondary);
+    opacity: 0.5;
 }
 
 /* Projects List */
@@ -676,6 +767,10 @@ code, pre, kbd, samp,
     padding: var(--space-5);
     margin-bottom: var(--space-4);
     transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.basic-stats-section h2.repl-stats-heading {
+    margin-top: var(--space-5);
 }
 
 /* Executions Styles */
@@ -871,13 +966,15 @@ code, pre, kbd, samp,
     align-items: center;
     margin: 8px 0;
     gap: 12px;
+    font-size: 13px;
+    font-weight: normal;
 }
 
 .stat-tool-name {
-    min-width: 200px;
-    max-width: 200px;
-    font-weight: bold;
-    color: var(--text-secondary);
+    min-width: 260px;
+    max-width: 260px;
+    text-align: left;
+    color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -901,9 +998,9 @@ code, pre, kbd, samp,
 }
 
 .stat-count {
-    min-width: 60px;
+    flex: 0 0 4ch;
+    font-variant-numeric: tabular-nums;
     text-align: right;
-    font-weight: bold;
     color: var(--text-primary);
 }
 

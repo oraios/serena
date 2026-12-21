@@ -69,6 +69,7 @@ class BannerRotation {
         this.goldTimer = null;
         this.platinumInterval = 15000;
         this.goldInterval = 15000;
+        this.isTestEnv = false;
 
         this.init();
     }
@@ -92,37 +93,58 @@ class BannerRotation {
     }
 
     loadBanners(onSuccess) {
+        const baseUrl = this.isTestEnv ? 'http://localhost:8090/oraios-software/serena-banners' : 'https://oraios-software.de/serena-banners';
         $.ajax({
-            url: 'https://oraios-software.de/serena-banners/manifest.php',
+            url: baseUrl + '/manifest.php',
             type: 'GET',
-            success: function (response) {
+            success: async function (response) {
                 console.log('Banners loaded:', response);
 
-                function fillBanners($container, banners, className) {
-                    $.each(banners, function (index, banner) {
-                        let $img = $('<img src="' + banner.image + '" alt="' + banner.alt + '" class="banner-image">');
-                        if (banner.image_dark) {
-                            $img.addClass('theme-aware-img');
-                            $img.attr('data-src-dark', banner.image_dark);
-                            $img.attr('data-src-light', banner.image);
-                            updateThemeAwareImage($img);
+                async function fillBanners($container, banners, className) {
+                    // load fragments before inserting slides in manifest order
+                    const slides = await Promise.all(banners.map(async function (banner, index) {
+                        let $content;
+                        if (banner.html) {
+                            if (className !== 'gold-banner') {
+                                console.error('HTML banners are only supported for gold banners:', banner.html);
+                                return null;
+                            }
+                            try {
+                                const html = await $.ajax({url: banner.html, dataType: 'html'});
+                                $content = $('<div class="banner-html"></div>').html(html);
+                            } catch (error) {
+                                console.error('Error loading HTML banner:', banner.html, error);
+                                return null;
+                            }
+                        } else {
+                            $content = $('<img class="banner-image">').attr({src: banner.image, alt: banner.alt});
+                            if (banner.image_dark) {
+                                $content.addClass('theme-aware-img');
+                                $content.attr('data-src-dark', banner.image_dark);
+                                $content.attr('data-src-light', banner.image);
+                                updateThemeAwareImage($content);
+                            }
                         }
-                        let $anchor = $('<a href="' + banner.link + '" target="_blank"></a>');
-                        $anchor.append($img);
-                        let $banner = $('<div class="' + className + '-slide" data-banner="' + (index + 1) + '"></div>');
+
+                        // wrap either content type in the manifest's destination link
+                        const $anchor = $('<a target="_blank" rel="noopener noreferrer"></a>').attr('href', banner.link);
+                        $anchor.append($content);
+                        const $banner = $('<div></div>').addClass(className + '-slide').attr('data-banner', index + 1);
                         $banner.append($anchor);
-                        if (index === 0) {
-                            $banner.addClass('active');
-                        }
                         if (banner.border) {
-                            $img.addClass('banner-border');
+                            $content.addClass('banner-border');
                         }
-                        $container.append($banner);
+                        return $banner;
+                    }));
+                    slides.forEach(function ($banner) {
+                        if ($banner) $container.append($banner);
                     });
                 }
 
-                fillBanners($('#gold-banners'), response.gold, 'gold-banner');
-                fillBanners($('#platinum-banners'), response.platinum, 'platinum-banner');
+                await Promise.all([
+                    fillBanners($('#gold-banners'), response.gold, 'gold-banner'),
+                    fillBanners($('#platinum-banners'), response.platinum, 'platinum-banner')
+                ]);
                 onSuccess();
             },
             error: function (xhr, status, error) {
@@ -239,6 +261,55 @@ class BannerRotation {
     }
 }
 
+// A formatted tooltip kept within the viewport and available to keyboard users.
+class DashboardTooltip {
+    #anchor;
+    #tooltip;
+    #events = new AbortController();
+
+    constructor(anchor, tooltip) {
+        this.#anchor = anchor;
+        this.#tooltip = tooltip;
+        const options = {signal: this.#events.signal};
+        const wrapper = anchor.parentElement;
+        wrapper.addEventListener('mouseenter', () => this.#show(), options);
+        wrapper.addEventListener('mouseleave', () => {
+            if (!wrapper.contains(document.activeElement)) this.#hide();
+        }, options);
+        anchor.addEventListener('focus', () => this.#show(), options);
+        anchor.addEventListener('blur', () => this.#hide(), options);
+        anchor.addEventListener('keydown', event => {
+            if (event.key === 'Escape') this.#hide();
+        }, options);
+        const reposition = () => {
+            if (!this.#tooltip.hidden) this.#show();
+        };
+        window.addEventListener('resize', reposition, options);
+        document.addEventListener('scroll', reposition, {...options, capture: true});
+    }
+
+    #show() {
+        // position below the trigger, or above it when there is insufficient room
+        this.#tooltip.hidden = false;
+        const anchor = this.#anchor.getBoundingClientRect();
+        const tooltip = this.#tooltip.getBoundingClientRect();
+        const left = Math.max(12, Math.min(anchor.left, window.innerWidth - tooltip.width - 12));
+        const top = anchor.bottom + tooltip.height + 12 <= window.innerHeight
+            ? anchor.bottom : Math.max(12, anchor.top - tooltip.height);
+        this.#tooltip.style.left = `${left}px`;
+        this.#tooltip.style.top = `${top}px`;
+    }
+
+    #hide() {
+        this.#tooltip.hidden = true;
+    }
+
+    destroy() {
+        this.#hide();
+        this.#events.abort();
+    }
+}
+
 class Dashboard {
     constructor() {
         let self = this;
@@ -246,9 +317,11 @@ class Dashboard {
         // Page state
         this.currentPage = 'overview';
         this.configData = null;
+        this.dashboardWelcomeDismissed = false;
         this.lastConfigDataJson = null; // Cache for comparison
         this.jetbrainsMode = false;
         this.activeProjectName = null;
+        this.projectTrustTooltip = null;
         this.languageToRemove = null;
         this.currentMemoryName = null;
         this.originalMemoryContent = null;
@@ -286,6 +359,7 @@ class Dashboard {
         this.$themeText = $('#theme-text');
         this.$configDisplay = $('#config-display');
         this.$basicStatsDisplay = $('#basic-stats-display');
+        this.$replStatsDisplay = $('#repl-stats-display');
         this.$statsSection = $('#stats-section');
         this.$refreshStats = $('#refresh-stats');
         this.$clearStats = $('#clear-stats');
@@ -350,6 +424,8 @@ class Dashboard {
         this.outputChart = null;
 
         // Register event handlers
+        $('#dashboard-auto-open-enable').click(() => this.saveDashboardOpenOnLaunch(true));
+        $('#dashboard-auto-open-disable').click(() => this.saveDashboardOpenOnLaunch(false));
         this.$saveLogsBtn.click(this.saveLogs.bind(this));
         this.$copyLogsBtn.click(this.copyLogs.bind(this));
         this.$clearLogsBtn.click(this.clearLogs.bind(this));
@@ -571,8 +647,14 @@ class Dashboard {
                     self.configData = response;
                     self.jetbrainsMode = response.jetbrains_mode;
                     self.activeProjectName = response.active_project.name;
+                    $('#dashboard-welcome').toggle(!self.dashboardWelcomeDismissed && response.web_dashboard_open_on_launch === null);
                     self.displayConfig(response);
-                    self.displayBasicStats(response.tool_stats_summary);
+                    self.displayBasicStats(response.tool_stats_summary, self.$basicStatsDisplay, 'No tool usage stats collected yet.');
+                    const isRepl = response.agent_interface === 'REPL';
+                    $('#repl-stats-section').toggle(isRepl);
+                    if (isRepl) {
+                        self.displayBasicStats(response.repl_stats_summary, self.$replStatsDisplay, 'No REPL function usage stats collected yet.');
+                    }
                     self.displayProjects(response.registered_projects);
                     self.displayAvailableTools(response.available_tools);
                     self.displayAvailableModes(response.available_modes);
@@ -596,6 +678,25 @@ class Dashboard {
         });
     }
 
+    saveDashboardOpenOnLaunch(value) {
+        this.dashboardWelcomeDismissed = true;
+        $('#dashboard-welcome').hide();
+        $.ajax({
+            url: '/save_web_dashboard_open_on_launch',
+            type: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({web_dashboard_open_on_launch: value}),
+            success: (response) => {
+                if (response.status !== 'success') {
+                    alert(response.message || 'Could not queue the preference change. Please reload to try again.');
+                }
+            },
+            error: () => {
+                alert('Could not queue the preference change. Please reload to try again.');
+            }
+        });
+    }
+
     startConfigPolling() {
         this.loadConfigOverview();
         this.configPollInterval = setInterval(this.loadConfigOverview.bind(this), 1000);
@@ -610,10 +711,15 @@ class Dashboard {
 
     displayConfig(config) {
         try {
+            // release tooltip listeners before replacing the configuration display
+            this.projectTrustTooltip?.destroy();
+            this.projectTrustTooltip = null;
+
             // Check if tools and memories sections are currently expanded
             const $existingToolsContent = $('#tools-content');
             const $existingMemoriesContent = $('#memories-content');
             const wasToolsExpanded = $existingToolsContent.is(':visible');
+            const wasFunctionsExpanded = $('#functions-content').is(':visible');
             const wasMemoriesExpanded = $existingMemoriesContent.is(':visible');
 
             let html = '<div class="config-grid">';
@@ -627,17 +733,33 @@ class Dashboard {
 
             // Project info
             html += '<div class="config-label">Active Project:</div>';
+            html += '<div class="config-value">';
             if (config.active_project.name && config.active_project.path) {
                 const configPath = config.active_project.path + '/.serena/project.yml';
-                html += '<div class="config-value"><span title="Project configuration in ' + configPath + '">' + config.active_project.name + '</span></div>';
+                html += '<span title="Project configuration in ' + this.escapeHtml(configPath) + '">' + this.escapeHtml(config.active_project.name) + '</span>';
             } else {
-                html += '<div class="config-value">' + (config.active_project.name || 'None') + '</div>';
+                html += this.escapeHtml(config.active_project.name || 'None');
             }
+            if (config.active_project.name && config.active_project.is_trusted === false) {
+                html += ' <span class="project-trust-indicator">'
+                    + '<a id="project-untrusted" href="https://oraios.github.io/serena/02-usage/050_configuration.html#trusted-projects" '
+                    + 'target="_blank" rel="noopener noreferrer" aria-describedby="project-trust-tooltip">[untrusted]</a>'
+                    + '<span id="project-trust-tooltip" class="dashboard-tooltip" role="tooltip" hidden>'
+                    + '<strong>Untrusted projects are subject to several limitations:</strong>'
+                    + '<span>In particular, some project settings (e.g. LS-specific settings, activation commands) '
+                    + 'will be ignored, and symbolic links within the project will not be followed.</span>'
+                    + '<span class="tooltip-hint">Click to learn more.</span></span></span>';
+            }
+            html += '</div>';
 
-            html += '<div class="config-label">Languages:</div>';
-            if (this.jetbrainsMode) {
-                html += '<div class="config-value">Using JetBrains backend</div>';
-            } else {
+            html += '<div class="config-label">Interface:</div>';
+            html += '<div class="config-value">' + config.agent_interface + '</div>';
+
+            html += '<div class="config-label">Backend:</div>';
+            html += '<div class="config-value">' + config.language_backend + '</div>';
+
+            if (!this.jetbrainsMode) {
+                html += '<div class="config-label">Language Servers:</div>';
                 html += '<div class="config-value">';
                 if (config.languages && config.languages.length > 0) {
                     html += '<div class="languages-container">';
@@ -656,7 +778,7 @@ class Dashboard {
                         if (this.isAddingLanguage) {
                             html += '<div id="add-language-spinner" class="language-spinner">';
                         } else {
-                            html += '<button id="add-language-btn" class="btn language-add-btn">+ Add Language</button>';
+                            html += '<button id="add-language-btn" class="btn language-add-btn">+ Add</button>';
                             html += '<div id="add-language-spinner" class="language-spinner" style="display:none;">';
                         }
                         html += '<div class="spinner"></div>';
@@ -705,6 +827,32 @@ class Dashboard {
             html += '</div>';
             html += '</div>';
 
+            // Active functions of the REPL's facades - collapsible (REPL interface only)
+            if (config.facades) {
+                const enabledMethodCount = config.facades.reduce(function (count, facade) {
+                    return count + facade.methods.filter(function (method) { return method.is_enabled; }).length;
+                }, 0);
+                html += '<div style="margin-top: 20px;">';
+                html += '<h3 class="collapsible-header" id="functions-header" style="font-size: 16px; margin: 0;">';
+                html += '<span>Active Functions (' + enabledMethodCount + ')</span>';
+                html += '<span class="toggle-icon' + (wasFunctionsExpanded ? ' expanded' : '') + '">▼</span>';
+                html += '</h3>';
+                html += '<div class="collapsible-content" id="functions-content" style="' + (wasFunctionsExpanded ? '' : 'display:none;') + ' margin-top: 10px;">';
+                config.facades.forEach(function (facade) {
+                    html += '<div class="facade-block">';
+                    html += '<div class="facade-name' + (facade.is_enabled ? '' : ' disabled') + '">s.' + facade.name + '</div>';
+                    html += '<div class="tools-grid">';
+                    facade.methods.forEach(function (method) {
+                        const title = facade.name + '.' + method.name + (method.is_enabled ? '' : ' (disabled)');
+                        html += '<div class="tool-item' + (method.is_enabled ? '' : ' disabled') + '" title="' + title + '">' + method.name + '</div>';
+                    });
+                    html += '</div>';
+                    html += '</div>';
+                });
+                html += '</div>';
+                html += '</div>';
+            }
+
             // Available memories - collapsible (show if memories exist or if project exists)
             if (config.active_project && config.active_project.name) {
                 html += '<div style="margin-top: 20px;">';
@@ -738,6 +886,12 @@ class Dashboard {
             html += '</div>';
 
             this.$configDisplay.html(html);
+
+            // connect the trust explanation to its link for mouse and keyboard interaction
+            const trustIndicator = document.getElementById('project-untrusted');
+            if (trustIndicator) {
+                this.projectTrustTooltip = new DashboardTooltip(trustIndicator, document.getElementById('project-trust-tooltip'));
+            }
 
             // Attach event handlers for the dynamically created add language button
             $('#add-language-btn').click(this.openLanguageModal.bind(this));
@@ -773,6 +927,15 @@ class Dashboard {
             $('#create-memory-btn').click(this.openCreateMemoryModal.bind(this));
 
             // Re-attach collapsible handler for the newly created tools header
+            $('#functions-header').click(function () {
+                const $header = $(this);
+                const $content = $('#functions-content');
+                const $icon = $header.find('.toggle-icon');
+
+                $content.slideToggle(300);
+                $icon.toggleClass('expanded');
+            });
+
             $('#tools-header').click(function () {
                 const $header = $(this);
                 const $content = $('#tools-content');
@@ -797,9 +960,9 @@ class Dashboard {
         }
     }
 
-    displayBasicStats(stats) {
+    displayBasicStats(stats, $display, emptyMessage) {
         if (Object.keys(stats).length === 0) {
-            this.$basicStatsDisplay.html('<div class="no-stats-message">No tool usage stats collected yet.</div>');
+            $display.html('<div class="no-stats-message">' + emptyMessage + '</div>');
             return;
         }
 
@@ -824,7 +987,7 @@ class Dashboard {
             html += '</div>';
         });
 
-        this.$basicStatsDisplay.html(html);
+        $display.html(html);
     }
 
     displayProjects(projects) {

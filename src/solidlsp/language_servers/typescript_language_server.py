@@ -1,6 +1,7 @@
 """
 Provides TypeScript specific instantiation of the LanguageServer class. Contains various configurations and settings specific to TypeScript.
 """
+# SPDX-License-Identifier: MIT
 
 import logging
 import os
@@ -8,17 +9,25 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Hashable
 from typing import Any
 
 from overrides import override
 from sensai.util.logging import LogTime
 
 from solidlsp import ls_types
-from solidlsp.ls import LanguageServerDependencyProvider, LanguageServerDependencyProviderSinglePath, SolidLanguageServer
+from solidlsp.ls import (
+    DocumentSymbols,
+    LanguageServerDependencyProvider,
+    LanguageServerDependencyProviderSinglePath,
+    LSPFileBuffer,
+    SolidLanguageServer,
+    SymbolBodyFactory,
+)
 from solidlsp.ls_config import LanguageServerConfig
 from solidlsp.ls_exceptions import SolidLSPException
 from solidlsp.ls_utils import PlatformUtils
-from solidlsp.lsp_protocol_handler.lsp_types import MessageType
+from solidlsp.lsp_protocol_handler.lsp_types import InitializeResult, MessageType
 from solidlsp.settings import SolidLSPSettings
 
 from .common import RuntimeDependency, RuntimeDependencyCollection, build_npm_install_command
@@ -68,6 +77,25 @@ def prefer_non_node_modules_definition(definitions: list[ls_types.Location]) -> 
     return definitions[0]
 
 
+def _get_install_dir(ls_resources_dir: str, typescript_version: str, typescript_language_server_version: str) -> str:
+    """
+    Determines the directory into which the given combination of TypeScript and typescript-language-server
+    versions is installed.
+
+    :param ls_resources_dir: the language server's resources directory
+    :param typescript_version: the version of the `typescript` package
+    :param typescript_language_server_version: the version of the `typescript-language-server` package
+    :return: the installation directory (which contains the `node_modules` directory)
+    """
+    # legacy unversioned dir reserved for INITIAL pair; any other version combination goes into a versioned subdir
+    is_initial = (
+        typescript_version == INITIAL_TYPESCRIPT_VERSION
+        and typescript_language_server_version == INITIAL_TYPESCRIPT_LANGUAGE_SERVER_VERSION
+    )
+    ls_dirname = "ts-lsp" if is_initial else f"ts-lsp-{typescript_version}-{typescript_language_server_version}"
+    return os.path.join(ls_resources_dir, ls_dirname)
+
+
 class TypeScriptServerCrashedError(SolidLSPException):
     """Raised when tsserver reported its own abnormal exit via window/logMessage.
 
@@ -94,11 +122,22 @@ class TypeScriptLanguageServer(SolidLanguageServer):
         - server_ready_timeout: float, timeout in seconds for the server-ready signal (default: 10.0)
         - indexing_start_grace: float, timeout in seconds to wait for tsserver to *start*
           reporting indexing progress before the first cross-file reference query (default: 5.0)
+
+    If the project is not trusted, tsserver is pinned to the TypeScript installation managed by SolidLSP
+    (see :meth:`_get_pinned_tsdk_path`); only a trusted project may have its own `node_modules/typescript`
+    loaded by typescript-language-server.
     """
 
     @classmethod
     def supports_implementation_request(cls) -> bool:
         return True
+
+    # matches a line prefix that consists solely of a leading `const`/`let`/`var` declaration
+    # keyword (with an optional `export` modifier, optional indentation, and the whitespace
+    # before the declared identifier). tsserver reports the symbol range of such declarations
+    # starting at the identifier, i.e. after the keyword(s), unlike `function`/`class` declarations
+    # whose range includes the leading keyword(s). Mirrors Gopls._LEADING_DECL_KEYWORD_RE.
+    _LEADING_DECL_KEYWORD_RE = re.compile(r"(?P<indent>\s*)(?:export\s+)?(?:const|let|var)\s+")
 
     # Safety timeout for $/progress-based indexing wait. Normally the event fires
     # well within this window; the timeout is only hit if the server never sends progress.
@@ -246,6 +285,21 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             self.describe_indexing_state(),
         )
 
+    def _verify_initialize_response(self, init_response: InitializeResult) -> None:
+        capabilities = init_response["capabilities"]
+        if capabilities.get("textDocumentSync") != 2:
+            raise SolidLSPException(f"Unexpected textDocumentSync capability: {capabilities.get('textDocumentSync')!r}")
+        expected_completion_provider = {"triggerCharacters": [".", '"', "'", "/", "@", "<"], "resolveProvider": True}
+        if capabilities.get("completionProvider") != expected_completion_provider:
+            raise SolidLSPException(f"Unexpected completionProvider capability: {capabilities.get('completionProvider')!r}")
+
+    def _wait_for_server_ready(self) -> None:
+        server_ready_timeout = self._get_server_ready_timeout()
+        if self.server_ready.wait(timeout=server_ready_timeout):
+            log.info("TypeScript server is ready")
+        else:
+            self._handle_server_ready_timeout(server_ready_timeout)
+
     def _create_dependency_provider(self) -> LanguageServerDependencyProvider:
         return self.DependencyProvider(self._custom_settings, self._ls_resources_dir)
 
@@ -298,13 +352,7 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             is_npm_installed = shutil.which("npm") is not None
             assert is_npm_installed, "npm is not installed or isn't in PATH. Please install npm and try again."
 
-            # legacy unversioned dir reserved for INITIAL pair; any other version combination goes into a versioned subdir
-            is_initial = (
-                typescript_version == INITIAL_TYPESCRIPT_VERSION
-                and typescript_language_server_version == INITIAL_TYPESCRIPT_LANGUAGE_SERVER_VERSION
-            )
-            ls_dirname = "ts-lsp" if is_initial else f"ts-lsp-{typescript_version}-{typescript_language_server_version}"
-            tsserver_ls_dir = os.path.join(self._ls_resources_dir, ls_dirname)
+            tsserver_ls_dir = _get_install_dir(self._ls_resources_dir, typescript_version, typescript_language_server_version)
             tsserver_executable_path = os.path.join(tsserver_ls_dir, "node_modules", ".bin", "typescript-language-server")
 
             if not os.path.exists(tsserver_executable_path):
@@ -331,6 +379,46 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             return "javascriptreact"
         return self.language_id
 
+    def _get_pinned_tsdk_path(self) -> str:
+        """
+        :return: the path of the TypeScript ``lib`` directory to which tsserver is to be pinned, i.e. the
+            TypeScript installation that is managed by SolidLSP rather than provided by the project
+        """
+        install_dir = _get_install_dir(
+            self._ls_resources_dir,
+            self._custom_settings.get("typescript_version", DEFAULT_TYPESCRIPT_VERSION),
+            self._custom_settings.get("typescript_language_server_version", DEFAULT_TYPESCRIPT_LANGUAGE_SERVER_VERSION),
+        )
+        return os.path.join(install_dir, "node_modules", "typescript", "lib")
+
+    def _create_tsserver_initialization_options(self) -> dict[str, Any]:
+        """
+        Creates the ``tsserver`` entry of the initialization options, which pins the TypeScript version that
+        typescript-language-server loads.
+
+        Given no pinned path, typescript-language-server prefers the workspace's own
+        ``node_modules/typescript/lib/tsserver.js`` over the version installed by SolidLSP, i.e. JavaScript
+        taken from the project is executed as soon as the language server starts. Only a trusted project may
+        therefore be left unpinned.
+
+        :return: the options to be added to ``initializationOptions`` (empty for a trusted project)
+        :raises SolidLSPException: if the project is untrusted and no managed TypeScript installation exists,
+            which is the case if the launch command is user-provided (``ls_path``/``ls_base_cmd``)
+        """
+        if self.config.is_project_trusted:
+            return {}
+        tsdk_path = self._get_pinned_tsdk_path()
+        if not os.path.isdir(tsdk_path):
+            raise SolidLSPException(
+                f"Cannot pin tsserver for untrusted project {self.repository_root_path}: no TypeScript "
+                f"installation at {tsdk_path}. Refusing to continue without the pin, because the project's "
+                f"own node_modules/typescript would be executed instead. Either mark the project as trusted, "
+                f"or drop the 'ls_path'/'ls_base_cmd' setting for typescript so that the TypeScript "
+                f"installation is managed here."
+            )
+        log.info("Project is not trusted; pinning tsserver to %s", tsdk_path)
+        return {"tsserver": {"path": tsdk_path}}
+
     def _create_base_initialize_params(self) -> dict:
         initialize_params = {
             "locale": "en",
@@ -340,6 +428,7 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             # machines). Serena relies on the types already installed in the project instead.
             "initializationOptions": {
                 "disableAutomaticTypingAcquisition": True,
+                **self._create_tsserver_initialization_options(),
             },
             "capabilities": {
                 "textDocument": {
@@ -357,6 +446,7 @@ class TypeScriptLanguageServer(SolidLanguageServer):
                     "codeAction": {"dynamicRegistration": True},
                     "rename": {"dynamicRegistration": True, "prepareSupport": True},
                     "publishDiagnostics": {"relatedInformation": True},
+                    "typeHierarchy": {"dynamicRegistration": True},
                 },
                 "workspace": {
                     "workspaceFolders": True,
@@ -482,21 +572,10 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             "Sending initialize request from LSP client to LSP server and awaiting response",
         )
         init_response = self.server.send.initialize(initialize_params)
-
-        # TypeScript-specific capability checks
-        assert init_response["capabilities"]["textDocumentSync"] == 2
-        assert "completionProvider" in init_response["capabilities"]
-        assert init_response["capabilities"]["completionProvider"] == {
-            "triggerCharacters": [".", '"', "'", "/", "@", "<"],
-            "resolveProvider": True,
-        }
+        self._verify_initialize_response(init_response)
 
         self.server.notify.initialized({})
-        server_ready_timeout = self._get_server_ready_timeout()
-        if self.server_ready.wait(timeout=server_ready_timeout):
-            log.info("TypeScript server is ready")
-        else:
-            self._handle_server_ready_timeout(server_ready_timeout)
+        self._wait_for_server_ready()
 
         # Wait for any async project loading to complete.
         # typescript-language-server may send $/progress for "Initializing JS/TS
@@ -515,20 +594,25 @@ class TypeScriptLanguageServer(SolidLanguageServer):
     def _find_representative_source_file(self, directory: str) -> str | None:
         """Find a TypeScript file suitable for triggering project loading.
 
-        Prefers a file adjacent to tsconfig.json (indicating the project root),
-        then falls back to the first .ts/.tsx file found.
+        Prefers a file under a `src` subdirectory adjacent to tsconfig.json (the
+        conventional source root), so a root-level tool config that tsconfig excludes
+        (vitest.config.ts, jest.config.ts, etc.) is not picked over the project's real
+        source tree. Falls back to a file directly adjacent to tsconfig.json, then to
+        the first .ts/.tsx file found anywhere in the directory.
         """
         for root, dirs, files in os.walk(directory):
             dirs[:] = [d for d in dirs if not self.is_ignored_dirname(d)]
             if "tsconfig.json" in files:
+                src_dir = os.path.join(root, "src")
+                if os.path.isdir(src_dir):
+                    for src_root, src_dirs, src_files in os.walk(src_dir):
+                        src_dirs[:] = [d for d in src_dirs if not self.is_ignored_dirname(d)]
+                        for f in src_files:
+                            if f.endswith((".ts", ".tsx")) and not f.endswith(".d.ts"):
+                                return os.path.join(src_root, f)
                 for f in files:
                     if f.endswith((".ts", ".tsx")) and not f.endswith(".d.ts"):
                         return os.path.join(root, f)
-                src_dir = os.path.join(root, "src")
-                if os.path.isdir(src_dir):
-                    for f in os.listdir(src_dir):
-                        if f.endswith((".ts", ".tsx")) and not f.endswith(".d.ts"):
-                            return os.path.join(src_dir, f)
 
         for root, dirs, files in os.walk(directory):
             dirs[:] = [d for d in dirs if not self.is_ignored_dirname(d)]
@@ -574,19 +658,190 @@ class TypeScriptLanguageServer(SolidLanguageServer):
 
     @override
     def _wait_for_cross_file_references_if_needed(self) -> None:
-        if self._has_waited_for_cross_file_references:
-            return
+        # checked before the latch: a crash observed after the first query's wait would otherwise
+        # never be raised, and the query would return an empty result as if it were complete
+        self._raise_if_crashed()
 
         timeout = self._get_indexing_timeout()
-        start_grace = self._get_indexing_start_grace()
-        if self._wait_for_indexing_start_or_completion(timeout=timeout, start_grace=start_grace):
+        if not self._has_waited_for_cross_file_references:
+            start_grace = self._get_indexing_start_grace()
+            self._log_cross_file_indexing_wait_outcome(
+                self._wait_for_indexing_start_or_completion(timeout=timeout, start_grace=start_grace), timeout
+            )
+            self._has_waited_for_cross_file_references = True
+            return
+
+        # The latch above only covers the first query; a later one can still open a file from a
+        # project tsserver has not loaded before, starting a fresh $/progress cycle to drain.
+        with self._progress_lock:
+            indexing_in_progress = bool(self._active_progress_tokens)
+        if indexing_in_progress:
+            self._log_cross_file_indexing_wait_outcome(self.wait_for_indexing(timeout=timeout), timeout)
+
+    def _log_cross_file_indexing_wait_outcome(self, completed: bool, timeout: float) -> None:
+        if completed:
             log.info("TypeScript cross-file indexing complete")
         else:
             log.warning(
                 "TypeScript cross-file indexing did not complete within %.0fs; proceeding (%s)", timeout, self.describe_indexing_state()
             )
-        self._has_waited_for_cross_file_references = True
 
     @override
     def _get_preferred_definition(self, definitions: list[ls_types.Location]) -> ls_types.Location:
         return prefer_non_node_modules_definition(definitions)
+
+    @override
+    def _document_symbols_cache_fingerprint(self) -> Hashable:
+        # bump whenever _build_document_symbols_from_raw_symbols below changes what it returns,
+        # so a pre-existing on-disk cache from before this override existed gets invalidated
+        return 3
+
+    @override
+    def _build_document_symbols_from_raw_symbols(self, relative_file_path: str, file_buffer: LSPFileBuffer) -> DocumentSymbols:
+        # Override to extend single `const`/`let`/`var` declaration ranges on both ends: a leading
+        # `export` and the declaration keyword, and a trailing statement-terminating semicolon.
+        # tsserver excludes both from such ranges (unlike `function`/`class` declarations, whose
+        # range already includes the keyword), which causes replace_symbol_body to drop them from
+        # the symbol body and replacement range. Re-supplying a dropped leading keyword duplicates
+        # the prefix and corrupts the file (`export const` becomes `export const export const`);
+        # re-supplying a dropped trailing semicolon (as naturally happens when the replacement is
+        # itself a full statement) produces a harmless but incorrect double semicolon. See
+        # _extend_ts_symbol_range_to_include_leading_keyword and
+        # _extend_ts_symbol_range_to_include_trailing_semicolon.
+        # IMPORTANT: Update _document_symbols_cache_fingerprint() when changing this method.
+        document_symbols = super()._build_document_symbols_from_raw_symbols(relative_file_path, file_buffer=file_buffer)
+        if not document_symbols.root_symbols:
+            return document_symbols
+
+        # obtain the file lines and a body factory to recompute the bodies of extended symbols
+        with self._open_file_context(relative_file_path, file_buffer, open_in_ls=False) as file_data:
+            file_lines = file_data.split_lines()
+            body_factory = SymbolBodyFactory(file_data)
+
+            # extend ranges recursively, operating on copies so the cached symbols are not mutated;
+            # see Gopls._build_document_symbols_from_raw_symbols for why child `parent` back-pointers are left aimed
+            # at the original (un-extended) nodes
+            def extend_symbol_and_children(symbol: ls_types.UnifiedSymbolInformation) -> ls_types.UnifiedSymbolInformation:
+                extended = self._extend_ts_symbol_range_to_include_leading_keyword(symbol, file_lines, body_factory)
+                extended = self._extend_ts_symbol_range_to_include_trailing_semicolon(extended, file_lines, body_factory)
+                children = symbol.get("children")
+                if children:
+                    if extended is symbol:
+                        extended = symbol.copy()
+                    extended["children"] = [extend_symbol_and_children(child) for child in children]
+                return extended
+
+            extended_root_symbols = [extend_symbol_and_children(sym) for sym in document_symbols.root_symbols]
+
+        return DocumentSymbols(extended_root_symbols)
+
+    def _extend_ts_symbol_range_to_include_leading_keyword(
+        self,
+        symbol: ls_types.UnifiedSymbolInformation,
+        file_lines: list[str],
+        body_factory: SymbolBodyFactory,
+    ) -> ls_types.UnifiedSymbolInformation:
+        """
+        Extend a TypeScript/JavaScript symbol's body range to include a leading `export`/
+        `const`/`let`/`var`.
+
+        tsserver reports the range of a single `const`/`let`/`var` declaration starting at the
+        declared identifier (after the keyword(s)), whereas the range of a `function`/`class`
+        declaration includes its leading keyword. This asymmetry makes :meth:`replace_symbol_body`
+        omit the keyword(s) from both the displayed body and the replacement range, so re-supplying
+        them in an edit duplicates the prefix (e.g. ``export const twice = ...`` becomes
+        ``export const export const twice = ...``).
+
+        :param symbol: the symbol whose range may be extended.
+        :param file_lines: the lines of the file in which the symbol is defined.
+        :param body_factory: the factory used to recompute the symbol body from the extended range.
+        :return: a copy of the symbol with an extended range, or the original symbol if no leading
+            `export`/`const`/`let`/`var` precedes the identifier on the start line (e.g. for
+            functions/classes, or for destructuring declarations whose keyword sits before the
+            opening bracket rather than directly before this identifier).
+        """
+        # determine whether only `export`/`const`/`let`/`var` precedes the identifier on the start line
+        range_info = symbol["range"]
+        start_line = range_info["start"]["line"]
+        start_char = range_info["start"]["character"]
+        if start_line >= len(file_lines):
+            return symbol
+        prefix = file_lines[start_line][:start_char]
+        match = self._LEADING_DECL_KEYWORD_RE.fullmatch(prefix)
+        if match is None:
+            return symbol
+
+        # extend the range start back to the keyword (excluding indentation), updating both the
+        # symbol range and its location range so the replacement range covers the keyword(s)
+        new_start = ls_types.Position(line=start_line, character=len(match.group("indent")))
+        extended = symbol.copy()
+        extended["range"] = ls_types.Range(start=new_start, end=range_info["end"])
+        location = extended.get("location")
+        if location:
+            location = location.copy()
+            if "range" in location:
+                location["range"] = ls_types.Range(start=new_start, end=location["range"]["end"])
+            extended["location"] = location
+
+        # recompute the body from the now-extended location range so the displayed body stays
+        # consistent with the replacement range; the stale body must be removed first, since the
+        # factory returns an existing SymbolBody as-is and otherwise reads the updated location range
+        extended.pop("body", None)
+        extended["body"] = body_factory.create_symbol_body(extended)
+        return extended
+
+    def _extend_ts_symbol_range_to_include_trailing_semicolon(
+        self,
+        symbol: ls_types.UnifiedSymbolInformation,
+        file_lines: list[str],
+        body_factory: SymbolBodyFactory,
+    ) -> ls_types.UnifiedSymbolInformation:
+        """
+        Extend a TypeScript/JavaScript symbol's body range to include a trailing statement-
+        terminating semicolon, if one immediately follows the range's current end.
+
+        tsserver reports the range of statement declarations (e.g. `const`/`let`/`var`) as the
+        underlying expression, excluding the semicolon that terminates the statement. Replacing
+        the body with a full statement (as naturally happens when the replacement is copied from
+        the body :meth:`request_document_symbols`/`find_symbol` itself returned, semicolon
+        included, per the leading-keyword extension above) then leaves the file's own original
+        semicolon in place *after* the replaced range, producing a harmless but incorrect double
+        semicolon rather than the single one the replacement supplied.
+
+        Mirrors ``NixdLanguageServer._extend_nix_symbol_range_to_include_semicolon``, adapted to
+        recompute the body from the shared ``body_factory``/``file_lines`` already available here
+        rather than re-reading the file.
+
+        :param symbol: the symbol whose range may be extended.
+        :param file_lines: the lines of the file in which the symbol is defined.
+        :param body_factory: the factory used to recompute the symbol body from the extended range.
+        :return: a copy of the symbol with an extended range, or the original symbol if no
+            semicolon immediately follows the range's end (e.g. for `function`/`class`
+            declarations, which are not semicolon-terminated).
+        """
+        range_info = symbol["range"]
+        end_line = range_info["end"]["line"]
+        end_char = range_info["end"]["character"]
+        if end_line >= len(file_lines):
+            return symbol
+        line = file_lines[end_line]
+        if end_char >= len(line) or line[end_char] != ";":
+            return symbol
+
+        # extend the range end past the semicolon, updating both the symbol range and its
+        # location range so the replacement range covers it
+        new_end = ls_types.Position(line=end_line, character=end_char + 1)
+        extended = symbol.copy()
+        extended["range"] = ls_types.Range(start=range_info["start"], end=new_end)
+        location = extended.get("location")
+        if location:
+            location = location.copy()
+            if "range" in location:
+                location["range"] = ls_types.Range(start=location["range"]["start"], end=new_end)
+            extended["location"] = location
+
+        # recompute the body from the now-extended location range, for the same reason as in
+        # _extend_ts_symbol_range_to_include_leading_keyword
+        extended.pop("body", None)
+        extended["body"] = body_factory.create_symbol_body(extended)
+        return extended

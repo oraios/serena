@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+
 import asyncio
 import json
 import logging
@@ -12,7 +14,7 @@ from typing import IO, Any, AnyStr
 
 from sensai.util.string import ToStringMixin
 
-from solidlsp.ls_config import LanguageServerId
+from solidlsp.ls_config import LanguageServerIdLike
 from solidlsp.ls_exceptions import SolidLSPException
 from solidlsp.ls_request import LanguageServerRequest
 from solidlsp.lsp_protocol_handler.lsp_requests import LspNotification
@@ -58,7 +60,7 @@ class LanguageServerTerminatedException(Exception):
     Exception raised when the language server process has terminated unexpectedly.
     """
 
-    def __init__(self, message: str, ls_id: LanguageServerId, cause: Exception | None = None) -> None:
+    def __init__(self, message: str, ls_id: LanguageServerIdLike, cause: Exception | None = None) -> None:
         super().__init__(message)
         self.message = message
         self.ls_id = ls_id
@@ -121,7 +123,7 @@ class LanguageServerInterface(ABC):
 
     def __init__(
         self,
-        ls_id: LanguageServerId,
+        ls_id: LanguageServerIdLike,
         determine_log_level: Callable[[str], int],
         logger: Callable[[str, str, StringDict | str], None] | None = None,
         request_timeout: float | None = None,
@@ -179,6 +181,7 @@ class LanguageServerInterface(ABC):
         `general.staleRequestSupport.retryOnContentModified`) that it will reissue; see
         `set_content_modified_retry_methods`.
         """
+        self._content_modified_max_attempts = _CONTENT_MODIFIED_MAX_ATTEMPTS
 
     def set_request_timeout(self, timeout: float | None) -> None:
         """
@@ -198,6 +201,12 @@ class LanguageServerInterface(ABC):
         :param methods: LSP method names (e.g. ``"textDocument/hover"``) eligible for retry.
         """
         self._content_modified_retry_methods = frozenset(methods)
+
+    def set_content_modified_max_attempts(self, max_attempts: int) -> None:
+        """Set the bounded attempt count for declared stale requests, including the first attempt."""
+        if max_attempts < 1:
+            raise ValueError("ContentModified max_attempts must be at least 1")
+        self._content_modified_max_attempts = max_attempts
 
     @abstractmethod
     def is_running(self) -> bool:
@@ -221,15 +230,12 @@ class LanguageServerInterface(ABC):
 
     def stop(self, timeout: float = 5.0) -> None:
         """
-        Terminates communication with the language server, freeing resources
+        Terminates communication with the language server, freeing resources.
+        Resources are freed even if the server has already exited, since processes it started may outlive it.
 
         :param timeout: the maximum time, in seconds, to wait for the language server to terminate before forcefully killing it
             (if applicable)
         """
-        if not self.is_running():
-            log.debug("Server process not running, skipping shutdown.")
-            return
-
         self._is_stopping = True
 
         log.info(f"Initiating shutdown with a {timeout}s timeout...")
@@ -371,11 +377,11 @@ class LanguageServerInterface(ABC):
             return result.payload
 
         if method in self._content_modified_retry_methods:
-            for attempt in range(2, _CONTENT_MODIFIED_MAX_ATTEMPTS + 1):
+            for attempt in range(2, self._content_modified_max_attempts + 1):
                 is_content_modified = isinstance(result.error, LSPError) and result.error.code == LSPErrorCodes.ContentModified
                 if not is_content_modified:
                     break
-                log.info("Request %s got ContentModified (-32801); retrying (%d/%d)", method, attempt, _CONTENT_MODIFIED_MAX_ATTEMPTS)
+                log.info("Request %s got ContentModified (-32801); retrying (%d/%d)", method, attempt, self._content_modified_max_attempts)
                 time.sleep(_CONTENT_MODIFIED_RETRY_DELAY)
                 result = self._send_request_once(method, params)
                 if not result.is_error():
@@ -491,7 +497,7 @@ class StdioLanguageServer(LanguageServerInterface):
     def __init__(
         self,
         process_launch_info: ProcessLaunchInfo,
-        ls_id: LanguageServerId,
+        ls_id: LanguageServerIdLike,
         determine_log_level: Callable[[str], int],
         logger: Callable[[str, str, StringDict | str], None] | None = None,
         start_independent_lsp_process: bool = True,
@@ -513,13 +519,13 @@ class StdioLanguageServer(LanguageServerInterface):
         self._stdin_lock = threading.Lock()
 
     def is_running(self) -> bool:
-        return self._process is not None and self._process.returncode is None
+        return self._process is not None and self._process.poll() is None
 
     def _start(self) -> None:
         log.info("Starting language server process via command: %s", self._process_launch_info.cmd)
 
         process = subprocess_util.ManagedSubprocessLauncher.get_instance().launch(
-            self._process_launch_info, name=f"LS[{self.ls_id.value}]", start_new_session=self._start_independent_lsp_process
+            self._process_launch_info, name=f"LS[{self.ls_id.get_key()}]", start_new_session=self._start_independent_lsp_process
         )
         self._process = process
 
@@ -534,12 +540,12 @@ class StdioLanguageServer(LanguageServerInterface):
         # start threads to read stdout and stderr of the process
         threading.Thread(
             target=self._read_ls_process_stdout,
-            name=f"LSP-stdout-reader:{self.ls_id.value}",
+            name=f"LSP-stdout-reader:{self.ls_id.get_key()}",
             daemon=True,
         ).start()
         threading.Thread(
             target=self._read_ls_process_stderr,
-            name=f"LSP-stderr-reader:{self.ls_id.value}",
+            name=f"LSP-stderr-reader:{self.ls_id.get_key()}",
             daemon=True,
         ).start()
 
@@ -551,7 +557,8 @@ class StdioLanguageServer(LanguageServerInterface):
         try:
             # send LSP shutdown and close stdin to signal no more input
             try:
-                self._send_shutdown_in_thread()
+                if self.is_running():
+                    self._send_shutdown_in_thread()
                 self._safely_close_pipe(self._process.stdin)
             except Exception as e:
                 log.debug(f"Exception during graceful shutdown: {e}")
@@ -640,7 +647,9 @@ class StdioLanguageServer(LanguageServerInterface):
                 line = self._process.stderr.readline()
                 if not line:
                     continue
-                line_str = line.decode(ENCODING, errors="replace")
+                line_str = line.decode(ENCODING, errors="replace").rstrip("\r\n")
+                if not line_str:
+                    continue
                 level = self._determine_log_level(line_str)
                 log.log(level, line_str)
         except Exception as e:
@@ -651,7 +660,12 @@ class StdioLanguageServer(LanguageServerInterface):
             log.info("Language server stderr reader thread has terminated")
 
     def _send_payload(self, payload: StringDict) -> None:
-        if not self._process or not self._process.stdin:
+        # Read the process and its stdin once: `_stop` closes stdin, waits for the process to
+        # terminate and only then nulls `_process`, so a second read could see a different state
+        # than the one that was checked.
+        process = self._process
+        stdin = process.stdin if process else None
+        if not stdin:
             return
         self._trace("solidlsp", "ls", payload)
         msg = create_message(payload)
@@ -659,11 +673,16 @@ class StdioLanguageServer(LanguageServerInterface):
         # Use lock to prevent concurrent writes to stdin that cause buffer corruption
         with self._stdin_lock:
             try:
-                self._process.stdin.writelines(msg)
-                self._process.stdin.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError) as e:
-                # Log the error but don't raise to prevent cascading failures
+                stdin.writelines(msg)
+                stdin.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError, ValueError) as e:
+                # The server is gone; a pipe that broke raises OSError, a stdin which `_stop`
+                # already closed raises ValueError. Either way fail fast with
+                # LanguageServerTerminatedException (the restart path's signal) instead of
+                # stranding the just-registered request until its timeout (#2004).
+                # Mirrors TCPLanguageServer.
                 log.error(f"Failed to write to stdin: {e}")
+                self._cancel_pending_requests(LanguageServerTerminatedException("Stdio send error", self.ls_id, cause=e))
                 return
 
 
@@ -689,7 +708,7 @@ class TCPLanguageServer(LanguageServerInterface):
     def __init__(
         self,
         connection_info: TCPConnectionInfo,
-        ls_id: LanguageServerId,
+        ls_id: LanguageServerIdLike,
         determine_log_level: Callable[[str], int],
         logger: Callable[[str, str, StringDict | str], None] | None = None,
         request_timeout: float | None = None,
@@ -732,7 +751,7 @@ class TCPLanguageServer(LanguageServerInterface):
 
         threading.Thread(
             target=self._read_loop,
-            name=f"LSP-tcp-reader:{self.ls_id.value}",
+            name=f"LSP-tcp-reader:{self.ls_id.get_key()}",
             daemon=True,
         ).start()
 

@@ -10,11 +10,12 @@ prompt: |
   Leave it undefined if no prompt is needed, i.e.
      prompt: null
 
-# tools to be excluded in this context.
+# list of tool names (and tool markers) to exclude.
 # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
 excluded_tools: []
 
-# included tools that would otherwise be excluded (particularly optional tools that are disabled by default).
+# list of tools (and tool markers) to include that would otherwise be disabled (particularly optional tools
+# that are disabled by default).
 # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
 included_optional_tools: []
 
@@ -22,6 +23,13 @@ included_optional_tools: []
 # This cannot be combined with non-empty excluded_tools or included_optional_tools.
 # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
 fixed_tools: []
+
+# APIs (facades or facade methods, e.g. "lsp" or "lsp.find_symbol") to be excluded from the REPL in this context.
+excluded_apis: []
+
+# included APIs that would otherwise be excluded (particularly optional facade methods, which are disabled by default),
+# e.g. "lsp.get_diagnostics_for_symbol".
+included_apis: []
 
 # mapping of tool names to an override of their descriptions (the default description is the docstring of the Tool's apply method).
 # Sometimes, tool descriptions are too long (e.g., for ChatGPT), or users may want to override them for another reason.

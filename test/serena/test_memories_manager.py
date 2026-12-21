@@ -844,3 +844,68 @@ class TestAutoPrefixBareReferences:
         # idempotent: the second run should not touch anything
         assert second.total_replacements == 0
         assert fs_manager.load_memory("docs") == "the mem:auth/login process"
+
+
+class TestRenameMemorySparesReadOnlyMemories:
+    """Regression: a tool-context rename enumerated read-only memories, so propagating the
+    reference into one raised ``PermissionError`` after the rename itself had already been applied.
+    """
+
+    @staticmethod
+    def _manager(tmp_path, monkeypatch) -> MemoryManager:
+        manager = MemoryManager(serena_data_folder=tmp_path, read_only_memory_patterns=[r"frozen/.*"])
+        # the global memories of the machine would otherwise join the enumeration as well
+        global_dir = tmp_path / "global"
+        global_dir.mkdir()
+        monkeypatch.setattr(manager, "_global_memory_dir", global_dir)
+        _write(manager, "auth/login", "# login notes")
+        _write(manager, "frozen/notes", "see `mem:auth/login`")
+        _write(manager, "docs", "first `mem:auth/login`, then `mem:auth/login`")
+        return manager
+
+    def test_tool_context_rename_completes_and_leaves_read_only_reference_alone(self, tmp_path, monkeypatch) -> None:
+        manager = self._manager(tmp_path, monkeypatch)
+
+        message, n_updated = manager.rename_memory_and_propagate_references("auth/login", "auth/signin", is_tool_context=True)
+
+        assert "auth/signin" in message
+        assert manager.load_memory("auth/signin") == "# login notes"
+        assert manager.load_memory("docs") == "first `mem:auth/signin`, then `mem:auth/signin`"
+        assert manager.load_memory("frozen/notes") == "see `mem:auth/login`"
+        assert n_updated == 2
+
+    def test_cli_context_rename_still_propagates_into_read_only_memories(self, tmp_path, monkeypatch) -> None:
+        manager = self._manager(tmp_path, monkeypatch)
+
+        _, n_updated = manager.rename_memory_and_propagate_references("auth/login", "auth/signin", is_tool_context=False)
+
+        assert manager.load_memory("frozen/notes") == "see `mem:auth/signin`"
+        assert manager.load_memory("docs") == "first `mem:auth/signin`, then `mem:auth/signin`"
+        assert n_updated == 3
+
+
+class TestMissingTopicDoesNotCreateDirectories:
+    """Regression (#2322): failed lookups/mutations on missing nested topics must not create stray directories."""
+
+    def test_missing_nested_project_and_global_lookups_leave_no_directories(self, tmp_path, monkeypatch) -> None:
+        manager = MemoryManager(serena_data_folder=tmp_path)
+        global_dir = tmp_path / "global"
+        global_dir.mkdir()
+        monkeypatch.setattr(manager, "_global_memory_dir", global_dir)
+
+        with pytest.raises(FileNotFoundError):
+            manager.load_memory("ghost/sub/note")
+        assert manager.delete_memory("ghost_del/note", is_tool_context=True) == "Memory ghost_del/note not found."
+        with pytest.raises(FileNotFoundError):
+            manager.move_memory("ghost_src/a", "ghost_dst/b", is_tool_context=True)
+        with pytest.raises(FileNotFoundError):
+            manager.load_memory("global/ghost_global/note")
+
+        assert not (manager._project_memory_dir / "ghost").exists()
+        assert not (manager._project_memory_dir / "ghost_del").exists()
+        assert not (manager._project_memory_dir / "ghost_src").exists()
+        assert not (manager._project_memory_dir / "ghost_dst").exists()
+        assert not (global_dir / "ghost_global").exists()
+
+        manager.save_memory("nested/ok", "hello", is_tool_context=True)
+        assert manager.load_memory("nested/ok") == "hello"

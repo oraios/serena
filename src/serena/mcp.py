@@ -1,32 +1,36 @@
 """
 The Serena Model Context Protocol (MCP) Server
 """
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 import sys
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import wraps
+from inspect import signature
 from typing import Any, Literal, cast
 
 import docstring_parser
-from mcp.server.fastmcp import server
-from mcp.server.fastmcp.exceptions import ToolError
-from mcp.server.fastmcp.server import Context, FastMCP, Settings
-from mcp.server.fastmcp.tools.base import Tool as FastMCPTool
-from mcp.server.session import ServerSessionT
-from mcp.shared.context import LifespanContextT, RequestT
+import uvicorn
+from mcp.server.mcpserver import server
+from mcp.server.mcpserver.context import LifespanContextT, RequestT
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.server import Context
+from mcp.server.mcpserver.server import MCPServer as FastMCP
+from mcp.server.mcpserver.tools.base import Tool as FastMCPTool
 from mcp.types import ToolAnnotations
-from pydantic_settings import SettingsConfigDict
 from sensai.util import logging
 
-from serena import __version__
+from serena import __version__ as serena_version_str
 from serena.agent import (
     SerenaAgent,
 )
 from serena.config.context_mode import SerenaAgentContext
-from serena.config.serena_config import LanguageBackend, ModeSelectionDefinition, SerenaConfig
+from serena.config.serena_config import AgentInterface, ModeSelectionDefinition, SerenaConfig
 from serena.constants import DEFAULT_CONTEXT, SERENA_LOG_FORMAT
+from serena.language_backend import LanguageBackend
 from serena.tools import Tool, ToolCallError
 from serena.util.exception import show_fatal_exception_safe
 from serena.util.logging import MemoryLogHandler
@@ -43,6 +47,34 @@ def configure_logging(*args, **kwargs) -> None:
 
 # patch the logging configuration function in fastmcp, because it's hard-coded and broken
 server.configure_logging = configure_logging  # type: ignore
+
+
+@contextmanager
+def uvicorn_ignore_logging_config_context() -> Iterator[None]:
+    """
+    Temporarily suppress Uvicorn logging configuration during HTTP server execution.
+    The MCP SDK uses Uvicorn to serve the MCP server over HTTP but does not allow uvicorn's logging
+    configuration to be set. As a result, uvicorn's default configuration applies, which, unfortunately,
+    overrides any existing logging configuration.
+    This context manager temporarily replaces the uvicorn.Config constructor to ignore any logging configuration
+    options, ensuring that the existing logging configuration remains intact.
+    """
+    original_config = uvicorn.Config
+
+    @wraps(original_config)
+    def create_config(*args: Any, **kwargs: Any) -> uvicorn.Config:
+        # override logging options supplied positionally, by keyword, or through defaults
+        arguments = signature(original_config).bind_partial(*args, **kwargs)
+        arguments.arguments["log_config"] = None
+        arguments.arguments["log_level"] = None
+        return original_config(*arguments.args, **arguments.kwargs)
+
+    # restore the constructor
+    uvicorn.Config = create_config  # type: ignore
+    try:
+        yield
+    finally:
+        uvicorn.Config = original_config
 
 
 @dataclass
@@ -108,8 +140,8 @@ class SerenaFastMCPTool(FastMCPTool):
         can_edit = tool.can_edit()
         annotations = ToolAnnotations(
             title=tool_title,
-            readOnlyHint=not can_edit,
-            destructiveHint=can_edit,
+            read_only_hint=not can_edit,
+            destructive_hint=can_edit,
         )
 
         super().__init__(
@@ -131,7 +163,7 @@ class SerenaFastMCPTool(FastMCPTool):
     async def run(
         self,
         arguments: dict[str, Any],
-        context: Context[ServerSessionT, LifespanContextT, RequestT] | None = None,
+        context: Context[LifespanContextT, RequestT],
         convert_result: bool = False,
     ) -> Any:
         # apply parameter aliases
@@ -321,10 +353,9 @@ class SerenaMCPFactory:
 
     def create_mcp_server(
         self,
-        host: str = "127.0.0.1",
-        port: int = 8000,
         mode_selection_def: ModeSelectionDefinition | None = None,
         language_backend: LanguageBackend | None = None,
+        agent_interface: AgentInterface | None = None,
         enable_web_dashboard: bool | None = None,
         enable_gui_log_window: bool | None = None,
         open_web_dashboard: bool | None = None,
@@ -332,14 +363,14 @@ class SerenaMCPFactory:
         trace_lsp_communication: bool | None = None,
         tool_timeout: float | None = None,
         project_activation_error: str | None = None,
+        headless: bool = False,
     ) -> FastMCP:
         """
         Create an MCP server with process-isolated SerenaAgent to prevent asyncio contamination.
 
-        :param host: The host to bind to
-        :param port: The port to bind to
         :param mode_selection_def: the mode selection definition to apply
         :param language_backend: the language backend to use, overriding the configuration setting.
+        :param agent_interface: the agent interface to use, overriding the configuration setting.
         :param enable_web_dashboard: Whether to enable the web dashboard. If not specified, will take the value from the serena configuration.
         :param enable_gui_log_window: Whether to enable the GUI log window. It currently does not work on macOS, and setting this to True will be ignored then.
             If not specified, will take the value from the serena configuration.
@@ -350,9 +381,13 @@ class SerenaMCPFactory:
             This is useful for debugging language server issues.
         :param tool_timeout: Timeout in seconds for tool execution. If not specified, will take the value from the serena configuration.
         :param project_activation_error: an initial project activation error to report back to the client
+        :param headless: if True, apply the config's headless-mode overrides (disable the web dashboard and
+            GUI log window, and disable JetBrains IDE auto-launch)
         """
         try:
             config = SerenaConfig.from_config_file()
+            if headless:
+                config.with_headless_mode_overrides()
 
             # update configuration with the provided parameters
             if enable_web_dashboard is not None:
@@ -370,6 +405,8 @@ class SerenaMCPFactory:
                 config.tool_timeout = tool_timeout
             if language_backend is not None:
                 config.language_backend = language_backend
+            if agent_interface is not None:
+                config.agent_interface = agent_interface
 
             self.agent = self._create_serena_agent(config, modes=mode_selection_def, project_activation_error=project_activation_error)
 
@@ -377,23 +414,15 @@ class SerenaMCPFactory:
             show_fatal_exception_safe(e)
             raise
 
-        # Override model_config to disable the use of `.env` files for reading settings, because user projects are likely to contain
-        # `.env` files (e.g. containing LOG_LEVEL) that are not supposed to override the MCP settings;
-        # retain only FASTMCP_ prefix for already set environment variables.
-        Settings.model_config = SettingsConfigDict(env_prefix="FASTMCP_")
         instructions = self._get_initial_instructions()
         log.info("MCP server initial instructions:\n%s", instructions)
         mcp = FastMCP(
             name="Serena",
+            version=serena_version_str,
             lifespan=self.server_lifespan,
             website_url="https://oraios.github.io/serena",
-            host=host,
-            port=port,
             instructions=instructions,
         )
-        # FastMCP currently falls back to the installed mcp SDK version when no version is set.
-        # Set the low-level server value explicitly so MCP clients identify Serena correctly.
-        mcp._mcp_server.version = __version__
         return mcp
 
     @asynccontextmanager
@@ -401,7 +430,8 @@ class SerenaMCPFactory:
         """
         Manages the lifespan of MCP server instances and performs necessary setup and teardown.
         For stdio transport, there is a single server instance.
-        For other transports, this is called once per connection!
+        For other transports, this is called once per connection, so the agent is shut down
+        by `shutdown_agent` once the server loop has ended instead.
 
         :param mcp_server: the MCP server instance to configure
         """
@@ -413,14 +443,24 @@ class SerenaMCPFactory:
         try:
             yield
         finally:
-            # Shut down the server if we are running in stdio mode.
-            # For other transports, we do nothing; the singleton agent instance remains active.
+            # Shut down the agent if we are running in stdio mode (one connection, one server).
+            # For other transports, we do nothing here; the singleton agent instance remains active
+            # across connections and is shut down by `shutdown_agent` when the server loop ends.
             if self.transport == "stdio":
-                log.info("MCP server shutting down")
-                if self.agent is not None:
-                    self.agent.on_shutdown()
+                self.shutdown_agent()
             else:
                 log.info("Client disconnected")
+
+    def shutdown_agent(self) -> None:
+        """
+        Shuts down the agent (stopping language servers and saving their caches), if one is active.
+        Safe to call more than once; only the first call does anything.
+        """
+        if self.agent is None:
+            return
+        log.info("MCP server shutting down")
+        agent, self.agent = self.agent, None
+        agent.on_shutdown()
 
     def _get_initial_instructions(self) -> str:
         assert self.agent is not None
