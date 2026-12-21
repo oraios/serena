@@ -309,6 +309,26 @@ def _make_config_with_project(
     return config, project_name
 
 
+class TestProjectConfigLsIdleShutdown:
+    """Tests for the per-project idle shutdown setting."""
+
+    @staticmethod
+    def _template_data(**overrides: Any) -> dict[str, Any]:
+        data, _ = ProjectConfig._load_yaml_dict(PROJECT_TEMPLATE_FILE)
+        data["project_name"] = "test"
+        data["language_servers"] = ["python"]
+        data.update(overrides)
+        return data
+
+    def test_ls_idle_shutdown_minutes_is_unset_by_default(self):
+        config = ProjectConfig._from_dict(self._template_data(), local_override_keys=[])
+        assert config.ls_idle_shutdown_minutes is None
+
+    def test_project_idle_shutdown_minutes(self):
+        config = ProjectConfig._from_dict(self._template_data(ls_idle_shutdown_minutes=10), local_override_keys=[])
+        assert config.ls_idle_shutdown_minutes == 10
+
+
 class TestEffectiveLanguageBackend:
     """Tests for per-project language_backend override logic in SerenaAgent."""
 
@@ -649,6 +669,10 @@ class TestSerenaConfigLoadSave:
         # subsequent loads retain the generated random UUID
         assert UUID(config.auth_secret).version == 4
         assert SerenaConfig.from_config_file(generate_if_missing=False).auth_secret == config.auth_secret
+
+    def test_global_idle_shutdown_minutes(self) -> None:
+        self.master_config_path.write_text("projects: []\nls_idle_shutdown_minutes: 15\n")
+        assert SerenaConfig.from_config_file(generate_if_missing=False).ls_idle_shutdown_minutes == 15
 
     def test_configured_auth_secret_is_preserved(self) -> None:
         # retain a user-provided secret across loading and migration

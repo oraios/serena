@@ -78,6 +78,10 @@ agent_interface:
 # whether to use project's .gitignore files to ignore files
 ignore_all_files_in_gitignore: true
 
+# number of minutes a language server can be idle before it is stopped to free memory.
+# Leave empty to inherit the global setting or set to 0 to disable idle shutdown for this project.
+ls_idle_shutdown_minutes:
+
 # advanced configuration option allowing to configure language server-specific options.
 # Maps the language key to the options.
 # The settings are considered only if the project is trusted (see global configuration to define trusted projects).
