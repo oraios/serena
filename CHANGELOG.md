@@ -85,6 +85,14 @@ Status of the `main` branch. Changes prior to the next official version change w
     the TypeScript language server a rename issued before any reference lookup could change only the open
     files (often just the definition) while still reporting success. Renames now wait the same way
     reference lookups do.
+  - Fix: PHPantom and Phpactor now honor their `ls_specific_settings.*.file_filter`, so
+    project-specific PHP extensions such as `.inc` participate in symbol queries; Phpactor's
+    indexer is configured accordingly, such that references contained in these files are found too
+  - Fix: Phpactor's first cross-file query of a session could return nothing, or fail outright with
+    "Dirty index file path cannot be created", because it was answered from an index Phpactor had
+    not written yet. Serena now waits for the indexing progress Phpactor reports, bounded by the new
+    `indexing_timeout` and `indexing_start_grace` settings, and keeps the index in the project's
+    cache directory, keyed by the indexed extensions so that widening `file_filter` reindexes
   - Fix: C# solution discovery aborted with ``ValueError: path is on mount '\\.\nul'`` when the repository
     contained a file with a reserved DOS device name (e.g. ``nul``, typically created accidentally by
     `... > nul` in Git Bash), failing the C# language server startup. Reserved-name entries are now skipped
