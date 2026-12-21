@@ -164,8 +164,14 @@ default_modes:
 # See https://oraios.github.io/serena/02-usage/050_configuration.html#modes
 added_modes:
 
-# initial prompt for the project. It will always be given to the LLM upon activating the project
-# (contrary to the memories, which are loaded on demand).
+# initial prompt for the project, which will be provided to the LLM as part of the initial instructions
+# or upon activating the project.
+# The prompt can embed project memories using the `{{ embed_memory("memory_name") }}` syntax.
+# Example:
+#   initial_prompt: |
+#     You are working on GitHub project myorg/myrepo.
+#     {{ embed_memory("project_overview") }}
+#     {{ embed_memory("project_guidelines") }}
 initial_prompt: ""
 
 # time budget (seconds) per tool call for the retrieval of additional symbol information
