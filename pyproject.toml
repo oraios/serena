@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [project]
 name = "serena-agent"
-version = "2.0.0.dev0"
+version = "2.1.1.dev0"
 description = "A powerful MCP toolkit for coding, providing semantic retrieval and editing capabilities - the IDE for your agent"
 authors = [{ name = "Oraios AI", email = "info@oraios-ai.de" }]
 readme = "README.md"
@@ -53,6 +53,9 @@ dependencies = [
   "regex==2026.2.28",
   "pythonnet==3.1.0 ; sys_platform == 'win32'",
   "oslex==2.0.0",
+  "pillow==13.0.0",
+  "anyio==4.14.2",
+  "certifi==2026.10.18",
 ]
 
 
@@ -338,6 +341,7 @@ markers = [
   "php: language server running for PHP",
   "perl: language server running for Perl",
   "csharp: language server running for C#",
+  "vbnet: language server running for VB.NET",
   "elixir: language server running for Elixir",
   "elm: language server running for Elm",
   "terraform: language server running for Terraform",
@@ -386,6 +390,7 @@ markers = [
   "qml: language server running for QML (uses Qt's qmlls)",
   "gleam: language server running for Gleam (uses the Gleam compiler's bundled `gleam lsp`)",
   "wolfram: language server running for Wolfram Language (requires Mathematica 13.0+ or Wolfram Engine 12.1+)",
+  "graphql: language server running for GraphQL (uses graphql-language-service-cli / graphql-lsp)",
   "astro: language server running for Astro (uses @astrojs/language-server)",
 ]
 

@@ -137,6 +137,10 @@ class AstroTypeScriptServer(TypeScriptLanguageServer):
         return "typescript"
 
     @override
+    def _get_pinned_tsdk_path(self) -> str:
+        return self._custom_tsdk_path
+
+    @override
     def _create_base_initialize_params(self) -> dict:
         params = super()._create_base_initialize_params()
         params["initializationOptions"] = {
@@ -318,7 +322,7 @@ class AstroLanguageServer(SolidLanguageServer):
         for astro_file in repo.rglob("*.astro"):
             try:
                 relative = str(astro_file.relative_to(repo))
-                if "node_modules" not in relative and not relative.startswith("."):
+                if "node_modules" not in relative and not relative.startswith(".") and astro_file.is_file():
                     astro_files.append(relative)
             except Exception as exc:
                 log.debug("Error processing astro file %s: %s", astro_file, exc)

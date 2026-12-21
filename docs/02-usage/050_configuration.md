@@ -66,6 +66,8 @@ Serena provides its functionality to the agent (LLM) through one of two interfac
 * **tools**: every operation is a separate tool of the MCP server.
 * **REPL** (new in Serena v2): a single tool executes Python code, through which the agent accesses the operations
   programmatically, being able to combine several of them in one call.
+  This interface has several [advantages](https://oraios.github.io/serena/01-about/035_tools.html#repl-advantages)
+  over the classical tool interface.
 
 The interface is selected via the `agent_interface` setting in the global configuration.
 It can be overridden in the project configuration or via the `--agent-interface` command-line option,
@@ -100,7 +102,11 @@ Limitations applied to untrusted projects:
   - `activation_command` is a shell command that is to be run whenever the project is activated.
   - `ls_specific_settings` defines project-specific language server settings, which can change, in particular,
     how language servers are started for the project.
-- Following of symbolic links in project directories is not supported in untrusted projects (links are fully ignored).
+- Following of symbolic links in project directories is restricted in untrusted projects:
+  - Symbolic links are not followed when walking the project directory tree.
+  - Explicitly requested targets that resolve to locations outside the project root are rejected.
+- Project-local language server installations (e.g. a TypeScript LS installation in `node_modules`) will only be used
+  for trusted projects, while untrusted projects will use Serena's managed installation.
 
 ```{note}
 The term "trusted" implies only that one trusts the project enough to enable the additional features listed above.
@@ -174,7 +180,8 @@ Examples of built-in modes include:
 * `no-onboarding`: Skips the initial onboarding process if it's not needed for a particular session but retains the memory tools (assuming initial memories were created externally).
 * `onboarding`: Focuses on the project onboarding process.
 * `no-memories`: Disables all memory tools (and tools building on memories such as onboarding tools)
-* `query-projects`: Enables tools for querying other Serena projects (without activating them); see section [Reading from External Projects](query-projects) 
+* `ext-full` and `ext-readonly`: Enables [REPL functions](agent-interfaces) for accessing other Serena projects (full access vs. read-only access); see section [Accessing External Projects](query-projects)
+* `query-projects`: Equivalent to `ext-readonly` for users of the [tools interface](agent-interfaces)
 
 Find the concrete definitions of these modes [here](https://github.com/oraios/serena/tree/main/src/serena/resources/config/modes).
 
@@ -450,7 +457,7 @@ Supported settings:
 
 Serena uses [bsl-language-server](https://github.com/1c-syntax/bsl-language-server) by 1c-syntax
 for BSL support. The JAR is downloaded automatically on first use and SHA-256-verified for the
-bundled default version. **Requires Java 21+ on `PATH`** — bsl-language-server v0.29.0 is built
+bundled default version. **Requires Java 21+ on `PATH`** — bsl-language-server v1.0.7 is built
 with `targetCompatibility = JavaVersion.VERSION_21` and fails to launch under older JDKs.
 
 Supported settings:
@@ -458,15 +465,21 @@ Supported settings:
 | Setting | Default | Description |
 |---|---|---|
 | `ls_path` | managed download | Override the path to an existing `bsl-language-server-*-exec.jar`. When set, Serena does not download anything; the JAR is launched directly via `java -jar`. |
-| `bsl_ls_version` | `0.29.0` | Override the bsl-language-server release version Serena downloads when `ls_path` is not set. SHA-256 verification is performed only for the default version; user-overridden versions install without SHA verification. |
+| `bsl_ls_version` | `1.0.7` | Override the bsl-language-server release version Serena downloads when `ls_path` is not set. SHA-256 verification is performed only for the default version; user-overridden versions install without SHA verification. |
+| `jvm_options` | `[]` | List of strings passed to Java before `-jar`, e.g. `["-Xmx1g"]` to limit heap size. |
+
+Without `jvm_options`, the JVM uses its default heap size (usually a fraction of physical
+memory) and the process may use several GB; in memory-constrained environments, set `-Xmx`
+to limit the heap, not total process memory.
 
 Example:
 
 ```yaml
 ls_specific_settings:
   bsl:
-    bsl_ls_version: "0.29.0"
-    # ls_path: "/opt/bsl/bsl-language-server-0.29.0-exec.jar"  # optional
+    bsl_ls_version: "1.0.7"
+    jvm_options: ["-Xmx1g"]
+    # ls_path: "/opt/bsl/bsl-language-server-1.0.7-exec.jar"  # optional
 ```
 
 #### Clojure
@@ -514,6 +527,9 @@ Supported settings:
 | `ls_path` | managed download | Override the `clangd` executable path. |
 | `compile_commands_dir` | `.serena` | Directory where Serena writes a transformed `compile_commands.json` if the project's original database uses relative `directory` entries. |
 | `clangd_version` | `19.1.2` | Override the `clangd` version Serena downloads when `ls_path` is not set. |
+
+Serena starts `clangd` with `--limit-references=0` (all references) and `--log=error` (errors only; omitted when Serena itself logs at debug level).
+Setting either option in `ls_extra_args` replaces Serena's value, e.g. `ls_extra_args: ["--log=info"]`.
 
 #### C/C++ via `ccls`
 
@@ -1103,8 +1119,8 @@ Supported settings:
 | `intelephense_version` | `1.14.4` | Override the npm package version Serena installs when `ls_path` is not set. |
 | `npm_registry` | `null` | Override the npm registry Serena uses for the managed install. |
 | `ignore_vendor` | `true` | Ignore directories named `vendor` while indexing the project. |
-| `maxFileSize` | unset | Forwarded as `intelephense.files.maxSize` in `initializationOptions`. |
-| `maxMemory` | unset | Forwarded as `intelephense.maxMemory` in `initializationOptions`. |
+| `maxFileSize` | unset | Maximum size (in bytes) of files Intelephense indexes; sets `intelephense.files.maxSize`. |
+| `maxMemory` | unset | Maximum heap size (in MB) of the Intelephense process; applied as Node.js option `--max-old-space-size`. |
 | `file_filter` | unset | Additional file extensions (with leading dot) to treat as PHP sources, e.g. `[".module", ".install"]`; added to the defaults `.php` / `.phtml` (#1710). |
 
 Example configuration making Drupal source files visible to the symbol tools:
@@ -1250,6 +1266,7 @@ Supported settings:
 | `indexing_timeout` | `180` | How long to wait, in seconds, for Metals to finish importing, indexing and compiling before the first cross-file query. On expiry the query proceeds and a warning names what was still outstanding. |
 | `indexing_start_grace` | `15` | How long to wait, in seconds, for Metals to report any work at all. A server that reports none within this window is taken to have nothing to do. |
 | `indexing_quiet_period` | `3` | How long, in seconds, Metals must report nothing for its work to count as finished. Metals hands off between its phases rather than overlapping them, so it reports nothing for a moment in between; a shorter period risks mistaking that gap for completion. |
+| `terminate_bloop_on_stop` | `false` | Terminate the Bloop build-server daemons that were running under this Serena process once Metals has stopped. Bloop daemonizes itself and would otherwise keep running as an orphan. It is opt-in because Bloop shares one server per user: another Metals client (e.g. VS Code) may be connected to a daemon that Serena started, and stopping it would interrupt that client. |
 
 #### SCSS / Sass / CSS
 
@@ -1416,6 +1433,20 @@ The dict is forwarded to vtsls verbatim — Serena does not validate its structu
 - *tsserver fails to start after pointing at a custom `tsdk`* — verify the path resolves to a directory containing `tsserver.js` (e.g. `.yarn/sdks/typescript/lib`, not `.yarn/sdks/typescript`). Relative paths are interpreted relative to the project root.
 - *Setting appears in `solidlsp` logs but vtsls does not react* — cross-check the key against the vtsls configuration schema linked above. The dict is forwarded as-is, so an unknown or wrong-typed key is silently ignored by vtsls.
 - *Need to inspect what Serena is actually forwarding* — the dict is logged at INFO level via the `Forwarding user-provided initializationOptions to vtsls: …` line at language server startup.
+
+#### TypeScript via the native TypeScript 7 language server
+
+The configuration key is `typescript_tsgo`. Serena installs the `typescript` npm package and runs its native
+binary as `tsc --lsp --stdio`.
+
+Supported settings:
+
+| Setting | Default | Description |
+|---|---|---|
+| `typescript_version` | `7.0.2` | Override the `typescript` npm package version Serena installs (7.0 or later). |
+| `npm_registry` | `null` | Override the npm registry Serena uses for the managed install. |
+| `indexing_timeout` | `30.0` | Timeout in seconds for project indexing. |
+| `indexing_start_grace` | `0.0` | Timeout in seconds to wait for indexing progress to start before the first cross-file reference query; the native server loads projects while handling requests, so no wait is needed by default. |
 
 #### Vue
 
