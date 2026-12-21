@@ -36,6 +36,7 @@ import logging
 import os
 import pathlib
 import platform
+import re
 import shutil
 import threading
 from typing import Any
@@ -176,12 +177,27 @@ class MatlabLanguageServer(SolidLanguageServer):
             # Search VS Code extensions
             vscode_extensions_dir = os.path.expanduser("~/.vscode/extensions")
             if os.path.exists(vscode_extensions_dir):
+                candidates: list[tuple[tuple[int, ...], str, str]] = []
+                custom_version = self._custom_settings.get("matlab_extension_version")
                 for entry in os.listdir(vscode_extensions_dir):
-                    if entry.startswith("mathworks.language-matlab"):
-                        ext_path = os.path.join(vscode_extensions_dir, entry)
-                        if os.path.isdir(ext_path):
-                            log.debug(f"Found MATLAB extension in VS Code: {ext_path}")
-                            return ext_path
+                    match = re.fullmatch(r"mathworks\.language-matlab-(\d+(?:\.\d+)+)", entry, re.IGNORECASE)
+                    if not match:
+                        continue
+                    version = match.group(1)
+                    if custom_version is not None and version != custom_version:
+                        continue
+                    ext_path = os.path.join(vscode_extensions_dir, entry)
+                    if not os.path.isdir(ext_path):
+                        continue
+                    try:
+                        self._get_executable_path(ext_path)
+                    except RuntimeError:
+                        continue
+                    candidates.append((tuple(int(part) for part in version.split(".")), version, ext_path))
+                if candidates:
+                    _, version, ext_path = max(candidates)
+                    log.info(f"Found MATLAB extension version {version} in VS Code: {ext_path}")
+                    return ext_path
 
             log.debug("MATLAB extension not found in any known location")
             return None

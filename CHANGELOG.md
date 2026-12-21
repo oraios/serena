@@ -55,6 +55,7 @@ Status of the `main` branch. Changes prior to the next official version change w
     - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
 
 * Language Servers:
+  - Fix: select a complete MATLAB VS Code extension deterministically when multiple versions are installed (#2336)
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
