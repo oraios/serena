@@ -31,7 +31,7 @@ class QueryProjectRequest(BaseModel):
     :class:`~serena.tools.query_project_tools.QueryProjectTool`.
     """
 
-    project_name: str
+    project_root_or_name: str
     tool_name: str
     tool_params_json: str
 
@@ -42,7 +42,7 @@ class CallFacadeMethodRequest(BaseModel):
     in the context of a project.
     """
 
-    project_name: str
+    project_root_or_name: str
     facade_name: str
     method_name: str
     args: list[Any]
@@ -130,9 +130,14 @@ class ProjectServer:
             return Response(pickle.dumps(result), mimetype="application/octet-stream")
 
     def _get_project(self, project_root_or_name: str) -> "Project":
-        """Gets the project with the given name, loading it if necessary."""
+        """
+        Gets the project with the given root path or name, loading it if necessary.
+        A project that is not yet registered in this server's configuration is auto-registered if it has a
+        project configuration file, as the server's configuration is not reloaded when other processes
+        register projects after the server has started.
+        """
         serena_config = self._agent.serena_config
-        registered_project = serena_config.get_registered_project(project_root_or_name)
+        registered_project = serena_config.get_registered_project(project_root_or_name, autoregister=True)
         if registered_project is None:
             raise ValueError(f"Project '{project_root_or_name}' is not registered with Serena.")
 
@@ -171,7 +176,7 @@ class ProjectServer:
         ``active_project_context`` while the first request's tool is still executing would
         redirect that tool to the wrong project (and restore the wrong project afterwards).
         """
-        project = self._get_project(req.project_name)
+        project = self._get_project(req.project_root_or_name)
         with self._active_project_lock, self._agent.active_project_context(project):
             tool = self._agent.get_tool_by_name(req.tool_name)
             if not tool.is_readonly():
@@ -184,7 +189,7 @@ class ProjectServer:
         Handles a /call_facade_method request by executing the facade method on the agent's REPL facades in the
         context of the specified project (see `_query_project` regarding the lock).
         """
-        project = self._get_project(req.project_name)
+        project = self._get_project(req.project_root_or_name)
         with self._active_project_lock, self._agent.active_project_context(project):
             facade = self._agent.get_repl().entrypoint.get_facade_(req.facade_name)
             method = facade.get_method(req.method_name)
@@ -235,20 +240,20 @@ class ProjectServerClient:
         except requests_lib.RequestException as e:
             raise ConnectionError(f"ProjectServer health check failed: {e}")
 
-    def query_project(self, project_name: str, tool_name: str, tool_params_json: str) -> str:
+    def query_project(self, project_root_or_name: str, tool_name: str, tool_params_json: str) -> str:
         """
         Query a project by executing a Serena tool in its context.
 
         The interface matches :meth:`QueryProjectTool.apply
         <serena.tools.query_project_tools.QueryProjectTool.apply>`.
 
-        :param project_name: the name of the project to query.
+        :param project_root_or_name: the root directory or name of the project to query.
         :param tool_name: the name of the tool to execute. The tool must be read-only.
         :param tool_params_json: the parameters to pass to the tool, encoded as a JSON string.
         :return: the tool's result as a string.
         """
         payload = QueryProjectRequest(
-            project_name=project_name,
+            project_root_or_name=project_root_or_name,
             tool_name=tool_name,
             tool_params_json=tool_params_json,
         ).model_dump()
@@ -257,11 +262,13 @@ class ProjectServerClient:
         response.raise_for_status()
         return response.text
 
-    def call_facade_method(self, project_name: str, facade_name: str, method_name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
+    def call_facade_method(
+        self, project_root_or_name: str, facade_name: str, method_name: str, args: list[Any], kwargs: dict[str, Any]
+    ) -> Any:
         """
         Executes a (read-only) REPL facade method in the context of a project.
 
-        :param project_name: the name of the project to query
+        :param project_root_or_name: the name or root path of the project to query
         :param facade_name: the facade's name
         :param method_name: the method's name
         :param args: the positional arguments (JSON-serialisable)
@@ -269,7 +276,7 @@ class ProjectServerClient:
         :return: the method's result, as returned by the server (unpickled; the server is a trusted local process)
         """
         payload = CallFacadeMethodRequest(
-            project_name=project_name, facade_name=facade_name, method_name=method_name, args=args, kwargs=kwargs
+            project_root_or_name=project_root_or_name, facade_name=facade_name, method_name=method_name, args=args, kwargs=kwargs
         ).model_dump()
         response = requests_lib.post(f"{self._base_url}/call_facade_method", json=payload, headers=self._headers, timeout=self._timeout)
         if not response.ok:

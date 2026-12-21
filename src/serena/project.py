@@ -667,6 +667,16 @@ class Project(ToStringMixin):
             source_file_path=relative_file_path,
         )
 
+    def _get_ls_idle_shutdown_seconds(self) -> float | None:
+        """
+        :return: the time, in seconds, after which an unused language server of this project is stopped,
+            or None if language servers shall never be stopped for being idle
+        """
+        minutes = self.project_config.ls_idle_shutdown_minutes
+        if minutes is None:
+            minutes = self.serena_config.ls_idle_shutdown_minutes
+        return minutes * 60 if minutes else None
+
     def create_language_server_manager(self) -> LanguageServerManager:
         """
         Creates the language server manager for the project, starting one language server per configured programming language.
@@ -690,7 +700,7 @@ class Project(ToStringMixin):
             # if there is an existing instance, stop its language servers first
             if self.language_server_manager is not None:
                 log.info("Stopping existing language server manager ...")
-                self.language_server_manager.stop_all(save_cache=True)
+                self.language_server_manager.shutdown(save_cache=True)
                 self.language_server_manager = None
 
             log.info(f"Creating language server manager for {self.project_root}")
@@ -718,7 +728,9 @@ class Project(ToStringMixin):
                 trace_lsp_communication=self.serena_config.trace_lsp_communication,
                 is_project_trusted=is_trusted,
             )
-            self.language_server_manager = LanguageServerManager.from_languages(self.project_config.language_servers, factory, self)
+            self.language_server_manager = LanguageServerManager.from_languages(
+                self.project_config.language_servers, factory, self, idle_shutdown_timeout=self._get_ls_idle_shutdown_seconds()
+            )
             return self.language_server_manager
         except Exception as e:
             self._language_server_manager_init_error = e
@@ -811,7 +823,7 @@ class Project(ToStringMixin):
         """
         # clean up internal resources
         if self.language_server_manager is not None:
-            self.language_server_manager.stop_all(save_cache=True, timeout=timeout)
+            self.language_server_manager.shutdown(save_cache=True, timeout=timeout)
             self.language_server_manager = None
         # trigger additional backend-specific shutdown
         self.language_backend.shutdown_active_project(self, timeout=timeout)

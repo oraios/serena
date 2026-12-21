@@ -225,6 +225,11 @@ class SharedConfig(ToolInclusionDefinition, ApiInclusionDefinition, ToStringMixi
     ls_file_system_sync_strategy: LanguageServerFileSystemSyncStrategy | None = None
     read_only_memory_patterns: list[str] = field(default_factory=list)
     ignored_memory_patterns: list[str] = field(default_factory=list)
+    ls_idle_shutdown_minutes: float | None = None
+    """
+    the number of idle minutes after which a language server is stopped until its next use.
+    Zero disables idle shutdown. If unset, the project inherits the global setting, which defaults to disabled.
+    """
     ls_specific_settings: dict = field(default_factory=dict)
     """Advanced configuration option allowing to configure language server implementation specific options, see SolidLSPSettings for more info."""
 
@@ -604,6 +609,7 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             added_modes=data["added_modes"],
             default_modes=data["default_modes"],
             symbol_info_budget=symbol_info_budget,
+            ls_idle_shutdown_minutes=data["ls_idle_shutdown_minutes"],
             ls_specific_settings=data.get("ls_specific_settings", {}),
             activation_command=data.get("activation_command"),
             activation_command_timeout=activation_command_timeout,

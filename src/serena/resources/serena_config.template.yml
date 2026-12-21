@@ -110,6 +110,11 @@ log_level: 20
 # This is useful for debugging language server issues.
 trace_lsp_communication: False
 
+# number of minutes a language server can be idle before it is stopped to free memory.
+# Serena restarts the server the next time it is needed, which can slow down that request.
+# Leave empty or set to 0 to disable idle shutdown. Can be overridden in project.yml.
+ls_idle_shutdown_minutes:
+
 # advanced configuration option allowing to configure language server-specific options.
 # Maps the language key to the options.
 # Have a look at the docstring of the constructors of the LS implementations within solidlsp (e.g., for C# or PHP) to see which options are available.
