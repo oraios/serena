@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-"""Tests for TypeScript references through imports, barrel re-exports and implementing members."""
+"""Tests for references in TypeScript and JavaScript projects."""
 
 from pathlib import Path
 
@@ -9,7 +9,9 @@ import pytest
 from solidlsp.ls_config import LanguageServerId
 from test.conftest import TYPESCRIPT_LANGUAGE_BACKENDS, find_identifier_position, start_ls_context
 
-REPO_PATH = Path(__file__).parent.parent.parent / "resources" / "repos" / "typescript" / "references_barrel"
+REPOS_PATH = Path(__file__).parent.parent.parent / "resources" / "repos" / "typescript"
+REPO_PATH = REPOS_PATH / "references_barrel"
+COMMONJS_REPO_PATH = REPOS_PATH / "javascript_commonjs"
 
 # queried symbol -> (file, identifier at the declaration, expected references as (file, 0-based line))
 EXPECTED_REFERENCES = {
@@ -56,3 +58,16 @@ class TestTypeScriptReferences:
                 actual[name] = {(Path(ref.symbol["location"]["relativePath"]).as_posix(), ref.line) for ref in refs}
 
         assert actual == {name: expected for name, (_, _, expected) in EXPECTED_REFERENCES.items()}
+
+    @pytest.mark.parametrize("ls_id", [LanguageServerId.TYPESCRIPT])
+    def test_references_to_commonjs_export_in_other_file(self, ls_id: LanguageServerId) -> None:
+        """
+        References to a function assigned to a CommonJS ``exports`` property must be found in the requiring file.
+        """
+        position = find_identifier_position(COMMONJS_REPO_PATH / "greeter.js", "greet")
+        assert position is not None
+
+        with start_ls_context(ls_id, repo_path=str(COMMONJS_REPO_PATH)) as ls:
+            refs = ls.request_references("greeter.js", *position)
+
+        assert ("main.js", 2) in {(ref["relativePath"], ref["range"]["start"]["line"]) for ref in refs}

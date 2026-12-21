@@ -117,6 +117,9 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
   - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
     nested classes and a large template made all subsequent symbol requests hang until the tool timeout
+  - Fix: with `typescript`, `.js`, `.mjs` and `.cjs` files were opened as TypeScript, so references to CommonJS
+    exports (`exports.x = ...`) were missed and the first file queried in a session returned incomplete references.
+    Name paths of symbols in CommonJS files can change as a result.
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
