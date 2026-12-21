@@ -111,6 +111,7 @@ Status of the `main` branch. Changes prior to the next official version change w
     of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
   - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
     so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
+  - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
   - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
     nested classes and a large template made all subsequent symbol requests hang until the tool timeout
 
