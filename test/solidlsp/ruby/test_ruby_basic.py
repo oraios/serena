@@ -6,7 +6,7 @@ import pytest
 from solidlsp import SolidLanguageServer
 from solidlsp.ls_config import LanguageServerId
 from solidlsp.ls_utils import SymbolUtils
-from test.solidlsp.conftest import format_symbol_for_assert, has_malformed_name, request_all_symbols
+from test.solidlsp.conftest import document_symbol_names, format_symbol_for_assert, has_malformed_name, request_all_symbols
 
 
 @pytest.mark.ruby
@@ -17,6 +17,11 @@ class TestRubyLanguageServer:
         assert SymbolUtils.symbol_tree_contains_name(symbols, "DemoClass"), "DemoClass not found in symbol tree"
         assert SymbolUtils.symbol_tree_contains_name(symbols, "helper_function"), "helper_function not found in symbol tree"
         assert SymbolUtils.symbol_tree_contains_name(symbols, "print_value"), "print_value not found in symbol tree"
+
+    @pytest.mark.parametrize("language_server", [LanguageServerId.RUBY], indirect=True)
+    def test_erb_template_is_not_parsed_as_ruby(self, language_server: SolidLanguageServer) -> None:
+        symbol_names = document_symbol_names(language_server, os.path.join("views", "show.erb"))
+        assert "class" not in symbol_names, "HTML class attributes were reported as Ruby classes"
 
     @pytest.mark.parametrize("language_server", [LanguageServerId.RUBY], indirect=True)
     def test_find_referencing_symbols(self, language_server: SolidLanguageServer) -> None:

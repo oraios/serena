@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from serena.tools import CreateTextFileTool, FindFileTool, ListDirTool, ReadFileTool, SearchForPatternTool
+from serena.util.file_system import write_file_atomic
 from serena.util.text_utils import MatchedConsecutiveLines
 from solidlsp.ls_utils import TextUtils
 
@@ -216,9 +217,16 @@ class FsApi(FacadeApi):
         # validate the destination path; the validation resolves symlinks, thus covering abs_path
         project.validate_relative_path(relative_path)
 
-        # write the file
+        # write the file atomically and avoid double-translating existing CRLF
+        # sequences when newline translation (e.g. line_ending=crlf) is active
         abs_path.parent.mkdir(parents=True, exist_ok=True)
-        abs_path.write_text(content, encoding=project.project_config.encoding, newline=project.line_ending.newline_str)
+        normalized_content = content.replace("\r\n", "\n")
+        write_file_atomic(
+            str(abs_path),
+            normalized_content,
+            encoding=project.project_config.encoding,
+            newline=project.line_ending.newline_str,
+        )
         answer = f"File created: {relative_path}."
         if will_overwrite_existing:
             answer += " Overwrote existing file."
