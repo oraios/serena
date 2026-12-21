@@ -22,8 +22,7 @@ class ExternalProjectExecution:
 
     def __init__(self, project_root: str, read_only: bool, agent: "SerenaAgent") -> None:
         """
-        :param project_root: the root path of the external project. The root identifies the project uniquely,
-            whereas several registered projects can share a name (e.g. git worktrees of one repository).
+        :param project_root: the root path of the external project
         :param read_only: whether the external project is to be treated as read-only (editing methods are not permitted)
         """
         self.project_root = project_root

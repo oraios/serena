@@ -31,7 +31,7 @@ def authenticated_server(project_server: ProjectServer, monkeypatch: pytest.Monk
     # expose the real HTTP routes with a query handler that needs no language servers
     project_server._agent.serena_config.auth_secret = "test-shared-secret"
     project_server._app = Flask(__name__)
-    monkeypatch.setattr(project_server, "_query_project", lambda req: req.project_name)
+    monkeypatch.setattr(project_server, "_query_project", lambda req: req.project_root_or_name)
     project_server._setup_routes()
     return project_server
 
@@ -226,8 +226,8 @@ def test_concurrent_queries_serialize_active_project_context(project_server: Pro
     agent = cast(Any, project_server._agent)
     agent.active_project_context.side_effect = active_project_context
     agent.get_tool_by_name.return_value = tool
-    first_request = QueryProjectRequest(project_name="first", tool_name="read_file", tool_params_json='{"hold": true}')
-    second_request = QueryProjectRequest(project_name="second", tool_name="read_file", tool_params_json="{}")
+    first_request = QueryProjectRequest(project_root_or_name="first", tool_name="read_file", tool_params_json='{"hold": true}')
+    second_request = QueryProjectRequest(project_root_or_name="second", tool_name="read_file", tool_params_json="{}")
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first_future = executor.submit(project_server._query_project, first_request)

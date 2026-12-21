@@ -41,21 +41,17 @@ Status of the `main` branch. Changes prior to the next official version change w
     language servers are stopped or restarted
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
-  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
-    associated `project.yml` is present. 
-  - Fix: in an `ext` project context, language-server operations addressed the project server by project name.
-    When registered projects shared a name (e.g. git worktrees of one repository), they ran against another
-    project or failed with "Multiple projects found"; a project registered after the project server had started
-    was rejected as not registered. The project server is now addressed by project root and auto-registers
-    projects that have a `project.yml`.
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
 
-* Tools:
+* Tools/Facades:
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+  - `ext` facade:
+    - Auto-register a project if a path is given and an  associated `project.yml` is present.
+    - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
 
 * Language Servers:
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
