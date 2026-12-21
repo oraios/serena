@@ -74,6 +74,28 @@ def test_create_text_file(api: FsApi, project: Project) -> None:
         api.create_text_file("../outside.txt", "nope")
 
 
+def test_create_text_file_preserves_existing_content_on_encode_error(api: FsApi, project: Project) -> None:
+    target = Path(project.project_root) / "existing.txt"
+    target.write_text("original content\n", encoding="latin-1")
+    project.project_config.encoding = "latin-1"
+
+    with pytest.raises(UnicodeEncodeError):
+        api.create_text_file("existing.txt", "hello \u2014 world\n")
+
+    assert target.read_text(encoding="latin-1") == "original content\n"
+
+
+def test_create_text_file_crlf_does_not_double_cr(api: FsApi, project: Project) -> None:
+    from serena.config.serena_config import LineEnding
+
+    project.line_ending = LineEnding.CRLF
+    api.create_text_file("crlf.txt", "a\r\nb\r\n")
+
+    target = Path(project.project_root) / "crlf.txt"
+    assert target.read_bytes() == b"a\r\nb\r\n"
+    assert api.read_file("crlf.txt").text == "a\nb\n"
+
+
 def test_list_dir_and_find_file(api: FsApi) -> None:
     listing = api.list_dir(".", recursive=True)
     assert "src" in listing.dirs
