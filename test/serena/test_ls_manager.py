@@ -203,7 +203,7 @@ def idle_shutdown_manager(monkeypatch: pytest.MonkeyPatch):
         [LanguageServerId("python")], factory, project=_ProjectWithoutFiles(), idle_shutdown_timeout=0.3
     )
     yield manager, factory
-    manager.stop_all()
+    manager.shutdown()
 
 
 def test_idle_language_server_is_stopped_with_its_cache_saved_and_restarted_on_next_use(idle_shutdown_manager) -> None:
@@ -262,18 +262,23 @@ class TestProjectLanguageServerIdleShutdown:
     def _has_running_language_server(project: Project) -> bool:
         return next(project.get_language_server_manager_or_raise().iter_running_language_servers(), None) is not None
 
-    def test_project_timeout_applies_when_global_setting_is_unset(self) -> None:
+    @pytest.mark.parametrize(("global_minutes", "project_minutes"), [(0.01, None), (15, 0.01)])
+    def test_idle_shutdown_after_configured_minutes(self, global_minutes: float, project_minutes: float | None) -> None:
         with project_context(LanguageServerId.PYTHON) as project:
-            project.serena_config.ls_idle_timeout = None
-            project.project_config.ls_idle_timeout = 0.3
-            project.create_language_server_manager()
+            project.serena_config.ls_idle_shutdown_minutes = global_minutes
+            project.project_config.ls_idle_shutdown_minutes = project_minutes
+            manager = project.create_language_server_manager()
 
+            # 0.01 minutes must allow at least 0.6 seconds of idle time after the last use
+            start = time.monotonic()
+            manager.get_language_server("main.py")
             assert _wait_until(lambda: not self._has_running_language_server(project), timeout=30)
+            assert time.monotonic() - start >= 0.6
 
     def test_project_timeout_of_zero_keeps_language_servers_running_despite_global_setting(self) -> None:
         with project_context(LanguageServerId.PYTHON) as project:
-            project.serena_config.ls_idle_timeout = 0.3
-            project.project_config.ls_idle_timeout = 0
+            project.serena_config.ls_idle_shutdown_minutes = 0.005
+            project.project_config.ls_idle_shutdown_minutes = 0
             project.create_language_server_manager()
 
             time.sleep(1.0)
@@ -319,10 +324,10 @@ def test_restart_stops_previous_instance_whose_processes_outlive_it(manager_with
     assert m.exited_proc.poll() is not None, "the previous instance's surviving process should be stopped"
 
 
-def test_stop_all_releases_processes_of_exited_server_without_restarting_it(manager_with_exited_server):
+def test_shutdown_releases_processes_of_exited_server_without_restarting_it(manager_with_exited_server):
     m = manager_with_exited_server
 
-    m.manager.stop_all()
+    m.manager.shutdown()
 
     assert m.factory.created[m.ls_id] is m.exited, "an exited server should not be restarted only to be stopped"
     assert m.exited_proc.poll() is not None, "the exited server's surviving process should be stopped"

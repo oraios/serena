@@ -110,11 +110,10 @@ log_level: 20
 # This is useful for debugging language server issues.
 trace_lsp_communication: False
 
-# the time, in seconds, after which a language server that has not been used is stopped to free its memory
-# (e.g. 900 for 15 minutes). It is restarted (with a cold start) when it is next needed.
-# Leave empty (or set to 0) to never stop idle language servers.
-# Can be overridden in project.yml.
-ls_idle_timeout:
+# number of minutes a language server can be idle before it is stopped to free memory.
+# Serena restarts the server the next time it is needed, which can slow down that request.
+# Leave empty or set to 0 to disable idle shutdown. Can be overridden in project.yml.
+ls_idle_shutdown_minutes:
 
 # advanced configuration option allowing to configure language server-specific options.
 # Maps the language key to the options.

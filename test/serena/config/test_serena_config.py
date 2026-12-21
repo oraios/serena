@@ -309,29 +309,24 @@ def _make_config_with_project(
     return config, project_name
 
 
-class TestProjectConfigLsIdleTimeout:
-    """Tests for the per-project ls_idle_timeout field."""
+class TestProjectConfigLsIdleShutdown:
+    """Tests for the per-project idle shutdown setting."""
 
     @staticmethod
     def _template_data(**overrides: Any) -> dict[str, Any]:
         data, _ = ProjectConfig._load_yaml_dict(PROJECT_TEMPLATE_FILE)
         data["project_name"] = "test"
-        data["languages"] = ["python"]
+        data["language_servers"] = ["python"]
         data.update(overrides)
         return data
 
-    def test_ls_idle_timeout_is_unset_by_default(self):
+    def test_ls_idle_shutdown_minutes_is_unset_by_default(self):
         config = ProjectConfig._from_dict(self._template_data(), local_override_keys=[])
-        assert config.ls_idle_timeout is None
+        assert config.ls_idle_shutdown_minutes is None
 
-    def test_ls_idle_timeout_parsed_from_dict(self):
-        config = ProjectConfig._from_dict(self._template_data(ls_idle_timeout=600), local_override_keys=[])
-        assert config.ls_idle_timeout == 600.0
-
-    @pytest.mark.parametrize("value", [-1, "soon"])
-    def test_invalid_ls_idle_timeout_is_rejected(self, value: Any):
-        with pytest.raises(ValueError, match="ls_idle_timeout"):
-            ProjectConfig._from_dict(self._template_data(ls_idle_timeout=value), local_override_keys=[])
+    def test_project_idle_shutdown_minutes(self):
+        config = ProjectConfig._from_dict(self._template_data(ls_idle_shutdown_minutes=10), local_override_keys=[])
+        assert config.ls_idle_shutdown_minutes == 10
 
 
 class TestEffectiveLanguageBackend:
@@ -675,15 +670,9 @@ class TestSerenaConfigLoadSave:
         assert UUID(config.auth_secret).version == 4
         assert SerenaConfig.from_config_file(generate_if_missing=False).auth_secret == config.auth_secret
 
-    def test_global_ls_idle_timeout_is_parsed(self) -> None:
-        self.master_config_path.write_text("projects: []\nls_idle_timeout: 900\n")
-        assert SerenaConfig.from_config_file(generate_if_missing=False).ls_idle_timeout == 900.0
-
-    @pytest.mark.parametrize("value", ["-1", "soon"])
-    def test_invalid_global_ls_idle_timeout_is_rejected(self, value: str) -> None:
-        self.master_config_path.write_text(f"projects: []\nls_idle_timeout: {value}\n")
-        with pytest.raises(ValueError, match="ls_idle_timeout"):
-            SerenaConfig.from_config_file(generate_if_missing=False)
+    def test_global_idle_shutdown_minutes(self) -> None:
+        self.master_config_path.write_text("projects: []\nls_idle_shutdown_minutes: 15\n")
+        assert SerenaConfig.from_config_file(generate_if_missing=False).ls_idle_shutdown_minutes == 15
 
     def test_configured_auth_secret_is_preserved(self) -> None:
         # retain a user-provided secret across loading and migration

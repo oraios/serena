@@ -202,31 +202,18 @@ class SharedConfig(ToolInclusionDefinition, ApiInclusionDefinition, ToStringMixi
     """
 
     symbol_info_budget: float | None = None
-    ls_idle_timeout: float | None = None
     language_backend: LanguageBackend | None = None
     agent_interface: AgentInterface | None = None
     line_ending: LineEnding | None = None
     read_only_memory_patterns: list[str] = field(default_factory=list)
     ignored_memory_patterns: list[str] = field(default_factory=list)
+    ls_idle_shutdown_minutes: float | None = None
+    """
+    the number of idle minutes after which a language server is stopped until its next use.
+    Zero disables idle shutdown. If unset, the project inherits the global setting, which defaults to disabled.
+    """
     ls_specific_settings: dict = field(default_factory=dict)
     """Advanced configuration option allowing to configure language server implementation specific options, see SolidLSPSettings for more info."""
-
-    @staticmethod
-    def _parse_ls_idle_timeout(value: Any) -> float | None:
-        """
-        :param value: the configured `ls_idle_timeout` value
-        :return: the value as a number of seconds, or None if it is not set
-        :raises ValueError: if the value is neither null nor a non-negative number
-        """
-        if value is None:
-            return None
-        try:
-            ls_idle_timeout = float(value)
-        except (TypeError, ValueError) as e:
-            raise ValueError(f"ls_idle_timeout must be a number or null, got: {value}") from e
-        if ls_idle_timeout < 0:
-            raise ValueError(f"ls_idle_timeout cannot be negative, got: {ls_idle_timeout}")
-        return ls_idle_timeout
 
 
 class SerenaConfigError(Exception):
@@ -554,8 +541,6 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             if symbol_info_budget < 0:
                 raise ValueError(f"symbol_info_budget cannot be negative, got: {symbol_info_budget}")
 
-        ls_idle_timeout = cls._parse_ls_idle_timeout(data["ls_idle_timeout"])
-
         language_backend_value = data.get("language_backend")
         language_backend = LanguageBackendRegistry.get_instance().resolve(language_backend_value) if language_backend_value else None
         agent_interface_value = data.get("agent_interface")
@@ -599,7 +584,7 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             added_modes=data["added_modes"],
             default_modes=data["default_modes"],
             symbol_info_budget=symbol_info_budget,
-            ls_idle_timeout=ls_idle_timeout,
+            ls_idle_shutdown_minutes=data["ls_idle_shutdown_minutes"],
             ls_specific_settings=data.get("ls_specific_settings", {}),
             activation_command=data.get("activation_command"),
             activation_command_timeout=activation_command_timeout,
@@ -847,12 +832,6 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
     """
     timeout for tool calls in seconds; if a tool takes longer than this, it is aborted and an error is returned.
     """
-    ls_idle_timeout: float | None = None
-    """
-    the time, in seconds, after which a language server that has not been used is stopped to free its resources;
-    it is restarted when it is next needed. If None or 0, language servers are never stopped for being idle.
-    Can be overridden in the project configuration.
-    """
 
     token_count_estimator: str = RegisteredTokenCountEstimator.CHAR_COUNT.name
     """Only relevant if `record_tool_usage` is True; the name of the token count estimator to use for tool usage statistics.
@@ -1039,7 +1018,6 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
         for field_name in instance._iter_config_file_mapped_fields_without_type_conversion():
             assert hasattr(instance, field_name)
             setattr(instance, field_name, get_value_or_default(field_name))
-        instance.ls_idle_timeout = cls._parse_ls_idle_timeout(instance.ls_idle_timeout)
 
         # generate a persistent authentication secret for explicitly unset settings
         if not instance.auth_secret:

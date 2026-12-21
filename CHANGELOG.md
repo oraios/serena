@@ -3,9 +3,6 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
-  - Add the optional setting `ls_idle_timeout`, which stops language servers that have not been used
-    for the given number of seconds in order to free their memory; they are restarted when next needed.
-    It can be set globally and overridden per project (#2250)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)
@@ -25,6 +22,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     by Notepad or PowerShell, or a latin-1 export), although Serena documents a fallback to detected
     encoding for such files. These tools now use the documented read path, so the file is read instead of
     rejected (#2274)
+  - Add `ls_idle_shutdown_minutes` to stop language servers after the configured number of idle minutes
+    and free their memory. Serena restarts them when next needed. The setting can be configured globally
+    and overridden per project (#2250)
   - Fix: project-level `ls_specific_settings` replaced the global settings for the same language server
     silently. Since the replacement is per language rather than per key, a project block that only set
     `ls_path`, for example, dropped every global key such as `ls_extra_args`, leaving no trace. The

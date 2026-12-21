@@ -924,7 +924,7 @@ class TestSerenaAgent:
     @pytest.mark.skipif(not language_server_tests_enabled(LanguageServerId.PYTHON), reason="python tests are disabled in this environment")
     def test_language_servers_are_not_stopped_for_being_idle_while_a_task_is_executed(self, serena_config, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(LanguageServerManager, "_IDLE_CHECK_INTERVAL", 0.05)
-        serena_config.ls_idle_timeout = 0.3
+        serena_config.ls_idle_shutdown_minutes = 0.005
         agent = SerenaAgent(project="test_repo_python", serena_config=serena_config)
         agent.execute_task(lambda: None)
         try:

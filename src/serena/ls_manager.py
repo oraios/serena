@@ -331,9 +331,10 @@ class LanguageServerManager:
             if ls.is_running():
                 yield ls
 
-    def stop_all(self, save_cache: bool = False, timeout: float = 2.0) -> None:
+    def shutdown(self, save_cache: bool = False, timeout: float = 2.0) -> None:
         """
-        Stops all managed language servers.
+        Shuts down this manager, stopping all language servers and releasing their resources.
+        The manager must not be used again after shutdown.
 
         :param save_cache: whether to save the cache before stopping
         :param timeout: timeout for shutdown of each language server
