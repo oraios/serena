@@ -65,6 +65,10 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the
     tool timeout
+  - Java (JDT-LS): add `null_analysis_mode` to `ls_specific_settings.java`, which controls
+    `java.compile.nullAnalysis.mode` (`automatic` | `interactive` | `disabled`) and was previously
+    hardcoded to `automatic`. The default is unchanged; set `disabled` to suppress nullability
+    diagnostics. An unrecognized value warns and falls back to `automatic`.
   - Extend allowed types in persisted symbol caches, fixing cache loading issues with `clangd`
     when overriding values like `ls_path`, `clangd_version` or `compile_commands_dir`
   - Add GraphQL language server support (experimental) via `graphql-language-service-cli` (`graphql-lsp`) for
