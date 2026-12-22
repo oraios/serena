@@ -5,6 +5,7 @@ import os.path
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -84,11 +85,17 @@ class LanguageServerManager:
     the minimum time, in seconds, between two cache saves triggered by tool calls (see `save_all_caches_if_due`)
     """
 
+    _IDLE_CHECK_INTERVAL = 60.0
+    """
+    the time, in seconds, between two checks for language servers that have been idle for longer than the idle shutdown timeout
+    """
+
     def __init__(
         self,
         language_servers: dict[LanguageServerIdLike, SolidLanguageServer],
         language_server_factory: LanguageServerFactory,
         project: "Project",
+        idle_shutdown_timeout: float | None = None,
     ) -> None:
         """
         :param language_servers: a mapping from language to language server; the servers are assumed to be already started.
@@ -96,11 +103,24 @@ class LanguageServerManager:
             All servers are assumed to serve the same project root.
         :param language_server_factory: factory for language server creation; if None, dynamic (re)creation of language servers
             is not supported
+        :param project: the project for which the language servers are managed
+        :param idle_shutdown_timeout: the time, in seconds, after which a language server that has not been used is stopped
+            (saving its cache); it is restarted when it is next used. No server is stopped while the servers are marked
+            as in use (see `in_use`). If None, language servers are never stopped for being idle.
         """
         self._language_servers = language_servers
         self._language_server_factory = language_server_factory
         self._last_cache_save_time: float | None = None
+        self._lock = threading.RLock()
         self._file_change_notifier = LanguageServerFileChangeNotifier(project, self)
+
+        self._idle_shutdown_timeout = idle_shutdown_timeout
+        self._last_usage_times: dict[LanguageServerIdLike, float] = {ls_id: time.monotonic() for ls_id in language_servers}
+        self._num_uses_in_progress = 0
+        self._stopped = threading.Event()
+
+        if idle_shutdown_timeout is not None:
+            threading.Thread(target=self._stop_idle_language_servers_periodically, name="LSIdleShutdown", daemon=True).start()
 
     @property
     def _default_language_server(self) -> SolidLanguageServer:
@@ -110,7 +130,10 @@ class LanguageServerManager:
 
     @staticmethod
     def from_languages(
-        languages: list[LanguageServerIdLike], factory: LanguageServerFactory, project: "Project"
+        languages: list[LanguageServerIdLike],
+        factory: LanguageServerFactory,
+        project: "Project",
+        idle_shutdown_timeout: float | None = None,
     ) -> "LanguageServerManager":
         """
         Creates a manager with language servers for the given languages using the given factory.
@@ -119,6 +142,7 @@ class LanguageServerManager:
         :param languages: the languages for which to spawn language servers
         :param factory: the factory for language server creation
         :param project: the project for which the language servers are created
+        :param idle_shutdown_timeout: see the constructor
         :return: the instance
         """
 
@@ -171,13 +195,46 @@ class LanguageServerManager:
             failure_messages = "\n".join([f"{ls_id.get_key()}: {e}" for ls_id, e in exceptions.items()])
             raise LanguageServerManagerInitialisationError(f"Failed to start {len(exceptions)} language server(s):\n{failure_messages}")
 
-        return LanguageServerManager(language_servers, factory, project)
+        return LanguageServerManager(language_servers, factory, project, idle_shutdown_timeout=idle_shutdown_timeout)
 
     def _ensure_functional_ls(self, ls: SolidLanguageServer) -> SolidLanguageServer:
-        if not ls.is_running():
-            log.warning(f"Language server for language {ls.ls_id} is not running; restarting ...")
-            ls = self.restart_language_server(ls.ls_id)
-        return ls
+        with self._lock:
+            if not ls.is_running():
+                log.info(f"Language server for language {ls.ls_id} is not running; restarting ...")
+                ls = self.restart_language_server(ls.ls_id)
+            self._last_usage_times[ls.ls_id] = time.monotonic()
+            return ls
+
+    @contextmanager
+    def in_use(self) -> Iterator[None]:
+        """
+        Marks the managed language servers as in use for the duration of the context, during which none of them
+        is stopped for being idle (e.g. while a tool is being executed). The servers used within the context are
+        considered last used when it ends.
+        """
+        with self._lock:
+            self._num_uses_in_progress += 1
+            start_time = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._num_uses_in_progress -= 1
+                end_time = time.monotonic()
+                for ls_id, last_usage_time in self._last_usage_times.items():
+                    if last_usage_time >= start_time:
+                        self._last_usage_times[ls_id] = end_time
+
+    def _stop_idle_language_servers_periodically(self) -> None:
+        assert self._idle_shutdown_timeout is not None
+        while not self._stopped.wait(self._IDLE_CHECK_INTERVAL):
+            with self._lock:
+                if self._num_uses_in_progress > 0:
+                    continue
+                for ls_id, ls in self._language_servers.items():
+                    if ls.is_running() and time.monotonic() - self._last_usage_times[ls_id] > self._idle_shutdown_timeout:
+                        log.info(f"Language server for language {ls_id} has been idle for more than {self._idle_shutdown_timeout} s")
+                        self._stop_language_server(ls, save_cache=True)
 
     def _get_suitable_language_server(self, relative_path: str) -> SolidLanguageServer | None:
         """:param relative_path: relative path to a file"""
@@ -203,6 +260,7 @@ class LanguageServerManager:
         language_server = self._language_server_factory.create_language_server(ls_id)
         language_server.start()
         self._language_servers[ls_id] = language_server
+        self._last_usage_times[ls_id] = time.monotonic()
         return language_server
 
     def restart_language_server(self, ls_id: LanguageServerIdLike) -> SolidLanguageServer:
@@ -243,6 +301,7 @@ class LanguageServerManager:
         if ls_id not in self._language_servers:
             raise ValueError(f"No language server for language {ls_id.get_key()} present; cannot remove")
         ls = self._language_servers.pop(ls_id)
+        self._last_usage_times.pop(ls_id, None)
         self._stop_language_server(ls, save_cache=save_cache)
 
     def get_active_language_server_ids(self) -> list[LanguageServerIdLike]:
@@ -264,23 +323,32 @@ class LanguageServerManager:
         for ls in self._language_servers.values():
             yield self._ensure_functional_ls(ls)
 
-    def stop_all(self, save_cache: bool = False, timeout: float = 2.0) -> None:
+    def iter_running_language_servers(self) -> Iterator[SolidLanguageServer]:
         """
-        Stops all managed language servers.
+        Iterates over the managed language servers that are currently running, without restarting any that are not.
+        """
+        for ls in list(self._language_servers.values()):
+            if ls.is_running():
+                yield ls
+
+    def shutdown(self, save_cache: bool = False, timeout: float = 2.0) -> None:
+        """
+        Shuts down this manager, stopping all language servers and releasing their resources.
+        The manager must not be used again after shutdown.
 
         :param save_cache: whether to save the cache before stopping
         :param timeout: timeout for shutdown of each language server
         """
+        self._stopped.set()
         for ls in self._language_servers.values():
             self._stop_language_server(ls, save_cache=save_cache, timeout=timeout)
 
     def save_all_caches(self) -> None:
         """
-        Saves the caches of all managed language servers.
+        Saves the caches of all running language servers.
         """
-        for ls in self.iter_language_servers():
-            if ls.is_running():
-                ls.save_cache()
+        for ls in self.iter_running_language_servers():
+            ls.save_cache()
         self._last_cache_save_time = time.monotonic()
 
     def save_all_caches_if_due(self) -> None:
@@ -329,7 +397,7 @@ class LanguageServerFileChangeNotifier:
     def poll_and_notify(self) -> int:
         """
         Detects source files that were changed, created or deleted on disk since the last call
-        and notifies every language server managed for this project via the LSP
+        and notifies every running language server managed for this project via the LSP
         ``workspace/didChangeWatchedFiles`` notification.
 
         This exists because Serena's own file and symbol tools notify the language server inline
@@ -382,7 +450,7 @@ class LanguageServerFileChangeNotifier:
         params: DidChangeWatchedFilesParams = {"changes": changes}
         created_paths = [rel_path for rel_path, change_type in events if change_type == FileChangeType.Created]
 
-        for ls in self._language_server_manager.iter_language_servers():
+        for ls in self._language_server_manager.iter_running_language_servers():
             # send the didChangeWatchedFiles notification to the language server
             try:
                 ls.server.notify.did_change_watched_files(params)
