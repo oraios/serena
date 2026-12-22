@@ -5,13 +5,62 @@ These tests validate the functionality of the language server APIs
 like request_references using the test repository.
 """
 
+from unittest.mock import patch
+
 import pytest
 
 from solidlsp import SolidLanguageServer
+from solidlsp.language_servers.terraform_ls import TerraformLS
 from solidlsp.ls_config import LanguageServerId
 from solidlsp.ls_types import SymbolKind
 from test.conftest import language_server_tests_enabled
 from test.solidlsp.conftest import format_symbol_for_assert, has_malformed_name, request_all_symbols
+
+
+def test_cli_detection_accepts_opentofu() -> None:
+    with patch(
+        "solidlsp.language_servers.terraform_ls.shutil.which",
+        side_effect=lambda executable: "/usr/bin/tofu" if executable == "tofu" else None,
+    ):
+        assert TerraformLS._ensure_tf_command_available() == "/usr/bin/tofu"
+
+
+@pytest.mark.parametrize(("preferred_binary", "expected"), [("terraform", "/usr/bin/terraform"), ("tofu", "/usr/bin/tofu")])
+def test_cli_detection_prefers_requested_binary(preferred_binary: str, expected: str) -> None:
+    with patch(
+        "solidlsp.language_servers.terraform_ls.shutil.which",
+        side_effect=lambda executable: f"/usr/bin/{executable}",
+    ):
+        assert TerraformLS._ensure_tf_command_available(preferred_binary) == expected
+
+
+def test_opentofu_cli_path_is_sent_to_terraform_ls() -> None:
+    language_server = object.__new__(TerraformLS)
+    language_server._terraform_cli_path = "/usr/bin/tofu"
+
+    params = language_server._create_base_initialize_params()
+
+    assert params["initializationOptions"]["terraform"]["path"] == "/usr/bin/tofu"
+
+
+def test_opentofu_is_not_auto_enabled() -> None:
+    """OpenTofu shares the .tf extension with Terraform, so it must be chosen explicitly."""
+    auto_enabled = list(LanguageServerId.iter_all(include_experimental=False, include_secondary=False))
+    assert LanguageServerId.TERRAFORM in auto_enabled
+    assert LanguageServerId.OPENTOFU not in auto_enabled
+
+
+@pytest.mark.skipif(
+    not language_server_tests_enabled(LanguageServerId.OPENTOFU),
+    reason="OpenTofu tests are disabled (neither tofu nor terraform CLI available)",
+)
+@pytest.mark.terraform
+@pytest.mark.parametrize("language_server", [LanguageServerId.OPENTOFU], indirect=True)
+def test_opentofu_state_encryption_symbols(language_server: SolidLanguageServer) -> None:
+    """Test that the OpenTofu-specific state encryption block is represented in the document symbols."""
+    symbols = language_server.request_document_symbols("encryption.tf").get_all_symbols_and_roots()
+    symbol_names = {s["name"] for s in symbols[0]}
+    assert {"encryption", 'key_provider "pbkdf2" "state_key"', 'method "aes_gcm" "state_method"', "state"} <= symbol_names
 
 
 @pytest.mark.skipif(
