@@ -60,8 +60,12 @@ class TestSvelteTypeScriptSymbolDiscovery:
         assert symbol.relative_path is not None
         assert symbol.relative_path.replace("\\", "/") == "src/lib/game.ts"
 
-        # The end-to-end find_referencing_symbols call must now get past symbol discovery without
-        # raising. (The cross-file/.svelte reference *content* is covered by test_svelte_references.py
-        # and depends on the companion TS server's reference graph rather than on this fix.)
         references = retriever.find_referencing_symbols("GAME_VERSION", GAME_TS)
-        assert isinstance(references, list)
+        assert any(
+            ref.symbol.get_name_path() == "Game/version" and os.path.normpath(ref.symbol.relative_path or "") == GAME_TS
+            for ref in references
+        )
+
+        page = os.path.join("src", "routes", "(sverdle)", "+page.svelte")
+        import_errors = retriever.get_file_diagnostics(page, start_line=4, end_line=4, min_severity=1)
+        assert import_errors == []

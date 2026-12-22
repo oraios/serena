@@ -414,6 +414,12 @@ class TopLevelCommands(AutoRegisteringGroup):
     @click.option("--trace-lsp-communication", type=bool, is_flag=False, default=None, help="Whether to trace LSP communication.")
     @click.option("--tool-timeout", type=float, default=None, help="Override tool execution timeout in config.")
     @click.option(
+        "--headless",
+        is_flag=True,
+        default=False,
+        help="Headless means nothing with a GUI will be started. This includes JetBrains IDEs, the dashboard, etc.",
+    )
+    @click.option(
         "--project-from-cwd",
         is_flag=True,
         default=False,
@@ -437,6 +443,7 @@ class TopLevelCommands(AutoRegisteringGroup):
         log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None,
         trace_lsp_communication: bool | None,
         tool_timeout: float | None,
+        headless: bool,
     ) -> None:
         from serena.mcp import SerenaMCPFactory, uvicorn_ignore_logging_config_context
 
@@ -494,6 +501,7 @@ class TopLevelCommands(AutoRegisteringGroup):
             trace_lsp_communication=trace_lsp_communication,
             tool_timeout=tool_timeout,
             project_activation_error=project_activation_error,
+            headless=headless,
         )
         if project_file_arg:
             log.warning(
@@ -981,7 +989,7 @@ class ProjectCommands(AutoRegisteringGroup):
                         f.write(f"{exception}\n")
                 click.echo(f"Failed to index {len(files_failed)} files, see:\n{log_file}")
         finally:
-            ls_mgr.stop_all()
+            ls_mgr.shutdown()
 
     @staticmethod
     @click.command(
@@ -1045,7 +1053,7 @@ class ProjectCommands(AutoRegisteringGroup):
             ls.save_cache()
             click.echo(f"Successfully indexed file '{file}', {len(symbols)} symbols saved to cache in {ls.cache_dir}.")
         finally:
-            ls_mgr.stop_all()
+            ls_mgr.shutdown()
 
     class _HealthCheckFailure(Exception):
         """
