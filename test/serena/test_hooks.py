@@ -1585,6 +1585,17 @@ class TestHookCli:
         else:
             assert json.loads(result.output) == expected_output
 
+    def test_activate_guidance_accounts_for_single_project_servers(self, tmp_path: Path):
+        with patch("serena.hooks.serena_home_dir", str(tmp_path)):
+            result = CliRunner().invoke(hook_commands, ["activate", "--client", "claude-code"], input=json.dumps({"session_id": "start"}))
+
+        assert result.exit_code == 0
+        output = json.loads(result.output)["hookSpecificOutput"]
+        assert output["hookEventName"] == "SessionStart"
+        context = output["additionalContext"]
+        assert "initial_instructions" in context
+        assert "only if the server offers activate_project and no project is active" in context
+
     def test_client_default_is_claude_code(self, tmp_path: Path):
         """When --client is omitted, it defaults to claude-code."""
         stdin_json = json.dumps({"session_id": "cli-default"})
