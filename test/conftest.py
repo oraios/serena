@@ -82,6 +82,7 @@ class LanguageParamRequest:
 
 _LANGUAGE_REPO_ALIASES: dict[LanguageServerId, LanguageServerId] = {
     LanguageServerId.CPP_CCLS: LanguageServerId.CPP,
+    LanguageServerId.OPENTOFU: LanguageServerId.TERRAFORM,
     LanguageServerId.PHP_PHPACTOR: LanguageServerId.PHP,
     LanguageServerId.PHP_PHPANTOM: LanguageServerId.PHP,
     LanguageServerId.JULIA_FATOU: LanguageServerId.JULIA,
@@ -509,8 +510,8 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     # === 2. Disabled off-CI if the precondition is missing; expected to be present on CI ===
     if _sh.which("java") is None and not is_ci:
         result.append(LanguageServerId.BSL)
-    if _sh.which("terraform") is None and not is_ci:
-        result.append(LanguageServerId.TERRAFORM)
+    if _sh.which("terraform") is None and _sh.which("tofu") is None and not is_ci:
+        result.extend((LanguageServerId.TERRAFORM, LanguageServerId.OPENTOFU))
     if _sh.which("regal") is None and not is_ci:
         result.append(LanguageServerId.REGO)
     if _sh.which("elm") is None and not is_ci:

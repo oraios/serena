@@ -143,6 +143,9 @@ Some languages require additional installations or setup steps, as noted.
   (requires nixd installation)
 * **OCaml**
   (requires opam and ocaml-lsp-server to be installed manually; see the [OCaml Setup Guide](../03-special-guides/ocaml_setup_guide_for_serena.md))
+* **OpenTofu**
+  (uses `terraform-ls`, like Terraform; requires `tofu` or `terraform` on PATH; must be explicitly specified as language `opentofu`,
+  since `.tf` files are associated with Terraform by default)
 * **Pascal**  
   (uses Pascal/Lazarus, which is automatically downloaded; set `PP` and `FPCDIR` environment variables for source navigation)
 * **Perl**  

@@ -49,7 +49,7 @@ def _terraform_ls_sha(version: str, platform_key: str) -> str | None:
 
 class TerraformLS(SolidLanguageServer):
     """
-    Provides Terraform specific instantiation of the LanguageServer class using terraform-ls.
+    Provides Terraform/OpenTofu specific instantiation of the LanguageServer class using terraform-ls.
 
     You can pass the following entries in ``ls_specific_settings["terraform"]``:
         - terraform_ls_version: Override the pinned terraform-ls version downloaded
@@ -89,43 +89,38 @@ class TerraformLS(SolidLanguageServer):
         return SolidLanguageServer._determine_log_level(line)
 
     @staticmethod
-    def _ensure_tf_command_available() -> None:
-        log.debug("Starting terraform version detection...")
+    def _ensure_tf_command_available(preferred_binary: str = "terraform") -> str:
+        log.debug("Starting Terraform/OpenTofu CLI detection...")
 
-        # 1. Try to find terraform using shutil.which
-        terraform_cmd = shutil.which("terraform")
-        if terraform_cmd is not None:
-            log.debug(f"Found terraform via shutil.which: {terraform_cmd}")
-            return
+        binary_names = ("tofu", "terraform") if preferred_binary == "tofu" else ("terraform", "tofu")
+        for binary_name in binary_names:
+            cli_cmd = shutil.which(binary_name)
+            if cli_cmd is not None:
+                log.debug(f"Found {binary_name} via shutil.which: {cli_cmd}")
+                return cli_cmd
 
-        # TODO: is this needed?
-        # 2. Fallback to TERRAFORM_CLI_PATH (set by hashicorp/setup-terraform action)
-        if not terraform_cmd:
-            terraform_cli_path = os.environ.get("TERRAFORM_CLI_PATH")
-            if terraform_cli_path:
-                log.debug(f"Trying TERRAFORM_CLI_PATH: {terraform_cli_path}")
-                # TODO: use binary name from runtime dependencies if we keep this code
-                if os.name == "nt":
-                    terraform_binary = os.path.join(terraform_cli_path, "terraform.exe")
-                else:
-                    terraform_binary = os.path.join(terraform_cli_path, "terraform")
-                if os.path.exists(terraform_binary):
-                    terraform_cmd = terraform_binary
-                    log.debug(f"Found terraform via TERRAFORM_CLI_PATH: {terraform_cmd}")
-                    return
+        env_vars = {"terraform": "TERRAFORM_CLI_PATH", "tofu": "TOFU_CLI_PATH"}
+        for binary_name in binary_names:
+            env_var_name = env_vars[binary_name]
+            cli_path = os.environ.get(env_var_name)
+            if not cli_path:
+                continue
+            cli_binary = os.path.join(cli_path, f"{binary_name}.exe" if os.name == "nt" else binary_name)
+            if os.path.exists(cli_binary):
+                log.debug(f"Found {binary_name} via {env_var_name}: {cli_binary}")
+                return cli_binary
 
-        raise RuntimeError(
-            "Terraform executable not found, please ensure Terraform is installed."
-            "See https://developer.hashicorp.com/terraform/tutorials/aws-get-started/install-cli for instructions."
-        )
+        raise RuntimeError("Terraform/OpenTofu executable not found. Install Terraform or OpenTofu and ensure it is on PATH.")
 
     @classmethod
-    def _setup_runtime_dependencies(cls, solidlsp_settings: SolidLSPSettings) -> str:
+    def _setup_runtime_dependencies(cls, config: LanguageServerConfig, solidlsp_settings: SolidLSPSettings) -> tuple[str, str]:
         """
         Setup runtime dependencies for terraform-ls.
         Downloads and installs terraform-ls if not already present.
         """
-        cls._ensure_tf_command_available()
+        terraform_cli_path = cls._ensure_tf_command_available(
+            preferred_binary="tofu" if config.ls_id == LanguageServerId.OPENTOFU else "terraform"
+        )
         terraform_settings = solidlsp_settings.get_ls_specific_settings(LanguageServerId.TERRAFORM)
         terraform_ls_version = terraform_settings.get("terraform_ls_version", DEFAULT_TERRAFORM_LS_VERSION)
         platform_id = PlatformUtils.get_platform_id()
@@ -202,13 +197,13 @@ class TerraformLS(SolidLanguageServer):
         if platform_id.value != "win-x64":
             os.chmod(terraform_ls_executable_path, 0o755)
 
-        return terraform_ls_executable_path
+        return terraform_ls_executable_path, terraform_cli_path
 
     def __init__(self, config: LanguageServerConfig, repository_root_path: str, solidlsp_settings: SolidLSPSettings):
         """
         Creates a TerraformLS instance. This class is not meant to be instantiated directly. Use LanguageServer.create() instead.
         """
-        terraform_ls_executable_path = self._setup_runtime_dependencies(solidlsp_settings)
+        terraform_ls_executable_path, self._terraform_cli_path = self._setup_runtime_dependencies(config, solidlsp_settings)
 
         super().__init__(
             config,
@@ -225,6 +220,7 @@ class TerraformLS(SolidLanguageServer):
         """
         result = {
             "locale": "en",
+            "initializationOptions": {"terraform": {"path": self._terraform_cli_path}},
             "capabilities": {
                 "textDocument": {
                     "synchronization": {"didSave": True, "dynamicRegistration": True},

@@ -1342,13 +1342,14 @@ Supported settings:
 
 #### Terraform
 
-Serena uses `terraform-ls` for Terraform support.
+Serena uses `terraform-ls` for Terraform and OpenTofu support.
+For both languages, the settings are read from `ls_specific_settings.terraform`.
 
 Supported settings:
 
 | Setting | Default | Description |
 |---|---|---|
-| `terraform_ls_version` | `0.36.5` | Override the `terraform-ls` version Serena downloads. Terraform itself must still be installed and available in PATH. |
+| `terraform_ls_version` | `0.36.5` | Override the `terraform-ls` version Serena downloads. Terraform or OpenTofu itself must still be installed and available in PATH. |
 
 #### TOML
 

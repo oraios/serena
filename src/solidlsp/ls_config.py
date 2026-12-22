@@ -215,6 +215,7 @@ class LanguageServerId(Enum):
     ELIXIR = "elixir"
     ELM = "elm"
     TERRAFORM = "terraform"
+    OPENTOFU = "opentofu"
     SWIFT = "swift"
     BASH = "bash"
     CRYSTAL = "crystal"
@@ -470,6 +471,7 @@ class LanguageServerId(Enum):
             self.JULIA_FATOU,
             self.ANSIBLE,  # overlaps with YAML (same extension)
             self.CPP_CCLS,
+            self.OPENTOFU,  # overlaps with Terraform (same extensions)
         }
 
     def is_experimental(self) -> bool:
@@ -646,7 +648,7 @@ class LanguageServerId(Enum):
                 return FilenameMatcher(".ex", ".exs")
             case self.ELM:
                 return FilenameMatcher(".elm")
-            case self.TERRAFORM:
+            case self.TERRAFORM | self.OPENTOFU:
                 return FilenameMatcher(".tf", ".tfvars", ".tfstate")
             case self.SWIFT:
                 return FilenameMatcher(".swift")
@@ -920,7 +922,7 @@ class LanguageServerId(Enum):
                 from solidlsp.language_servers.elm_language_server import ElmLanguageServer
 
                 return ElmLanguageServer
-            case self.TERRAFORM:
+            case self.TERRAFORM | self.OPENTOFU:
                 from solidlsp.language_servers.terraform_ls import TerraformLS
 
                 return TerraformLS
