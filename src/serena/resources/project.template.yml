@@ -78,6 +78,10 @@ agent_interface:
 # whether to use project's .gitignore files to ignore files
 ignore_all_files_in_gitignore: true
 
+# number of minutes a language server can be idle before it is stopped to free memory.
+# Leave empty to inherit the global setting or set to 0 to disable idle shutdown for this project.
+ls_idle_shutdown_minutes:
+
 # advanced configuration option allowing to configure language server-specific options.
 # Maps the language key to the options.
 # The settings are considered only if the project is trusted (see global configuration to define trusted projects).
@@ -164,8 +168,14 @@ default_modes:
 # See https://oraios.github.io/serena/02-usage/050_configuration.html#modes
 added_modes:
 
-# initial prompt for the project. It will always be given to the LLM upon activating the project
-# (contrary to the memories, which are loaded on demand).
+# initial prompt for the project, which will be provided to the LLM as part of the initial instructions
+# or upon activating the project.
+# The prompt can embed project memories using the `{{ embed_memory("memory_name") }}` syntax.
+# Example:
+#   initial_prompt: |
+#     You are working on GitHub project myorg/myrepo.
+#     {{ embed_memory("project_overview") }}
+#     {{ embed_memory("project_guidelines") }}
 initial_prompt: ""
 
 # time budget (seconds) per tool call for the retrieval of additional symbol information

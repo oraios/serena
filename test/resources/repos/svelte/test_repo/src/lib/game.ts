@@ -58,6 +58,10 @@ export class Game {
     return true;
   }
 
+  static version() {
+    return GAME_VERSION;
+  }
+
   toString() {
     return `${this.index}-${this.guesses.join(" ")}-${this.answers.join(" ")}`;
   }
