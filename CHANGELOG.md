@@ -3,6 +3,7 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Fix: `create_text_file` now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
@@ -24,6 +25,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     by Notepad or PowerShell, or a latin-1 export), although Serena documents a fallback to detected
     encoding for such files. These tools now use the documented read path, so the file is read instead of
     rejected (#2274)
+  - Add `ls_idle_shutdown_minutes` to stop language servers after the configured number of idle minutes
+    and free their memory. Serena restarts them when next needed. The setting can be configured globally
+    and overridden per project (#2250)
   - Fix: project-level `ls_specific_settings` replaced the global settings for the same language server
     silently. Since the replacement is per language rather than per key, a project block that only set
     `ls_path`, for example, dropped every global key such as `ls_extra_args`, leaving no trace. The
@@ -41,16 +45,17 @@ Status of the `main` branch. Changes prior to the next official version change w
     language servers are stopped or restarted
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
-  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
-    associated `project.yml` is present. 
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
 
-* Tools:
+* Tools/Facades:
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+  - `ext` facade:
+    - Auto-register a project if a path is given and an  associated `project.yml` is present.
+    - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
 
 * Language Servers:
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
@@ -64,6 +69,10 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the
     tool timeout
+  - Java (JDT-LS): add `null_analysis_mode` to `ls_specific_settings.java`, which controls
+    `java.compile.nullAnalysis.mode` (`automatic` | `interactive` | `disabled`) and was previously
+    hardcoded to `automatic`. The default is unchanged; set `disabled` to suppress nullability
+    diagnostics. An unrecognized value warns and falls back to `automatic`.
   - Extend allowed types in persisted symbol caches, fixing cache loading issues with `clangd`
     when overriding values like `ls_path`, `clangd_version` or `compile_commands_dir`
   - Add GraphQL language server support (experimental) via `graphql-language-service-cli` (`graphql-lsp`) for
@@ -84,6 +93,14 @@ Status of the `main` branch. Changes prior to the next official version change w
     the TypeScript language server a rename issued before any reference lookup could change only the open
     files (often just the definition) while still reporting success. Renames now wait the same way
     reference lookups do.
+  - Fix: PHPantom and Phpactor now honor their `ls_specific_settings.*.file_filter`, so
+    project-specific PHP extensions such as `.inc` participate in symbol queries; Phpactor's
+    indexer is configured accordingly, such that references contained in these files are found too
+  - Fix: Phpactor's first cross-file query of a session could return nothing, or fail outright with
+    "Dirty index file path cannot be created", because it was answered from an index Phpactor had
+    not written yet. Serena now waits for the indexing progress Phpactor reports, bounded by the new
+    `indexing_timeout` and `indexing_start_grace` settings, and keeps the index in the project's
+    cache directory, keyed by the indexed extensions so that widening `file_filter` reindexes
   - Fix: C# solution discovery aborted with ``ValueError: path is on mount '\\.\nul'`` when the repository
     contained a file with a reserved DOS device name (e.g. ``nul``, typically created accidentally by
     `... > nul` in Git Bash), failing the C# language server startup. Reserved-name entries are now skipped
@@ -97,9 +114,16 @@ Status of the `main` branch. Changes prior to the next official version change w
     of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
   - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
     so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
+  - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
+  - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
+    nested classes and a large template made all subsequent symbol requests hang until the tool timeout
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
+
+* Hooks:
+  - Fix: `serena-hooks activate` prompted agents to call `activate_project` even when the server
+    was already serving a single project and did not offer the tool (#2344)
 
 * Dashboard:
   - Show REPL function usage below tool usage when using the REPL interface, including facade methods

@@ -14,6 +14,7 @@ from solidlsp.ls_config import LanguageServerId
 
 def _mock_language_server(ls_id: LanguageServerId) -> MagicMock:
     server = create_autospec(SolidLanguageServer, instance=True)
+    server.ls_id = ls_id
     matcher = ls_id.get_source_fn_matcher()
     server.is_running.return_value = True
     server.is_ignored_path.side_effect = lambda relative_path, ignore_unsupported_files: (

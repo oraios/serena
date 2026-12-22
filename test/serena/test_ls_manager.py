@@ -10,7 +10,9 @@ import psutil
 import pytest
 
 from serena.ls_manager import LanguageServerManager, LanguageServerManagerInitialisationError
+from serena.project import Project
 from solidlsp.ls_config import LanguageServerId
+from test.conftest import project_context
 
 
 def _pid_alive(pid: int) -> bool:
@@ -180,7 +182,7 @@ def test_retiring_manager_releases_servers_after_saving_caches() -> None:
     server = factory.created.pop()
     reference = weakref.ref(server)
 
-    manager.stop_all(save_cache=True, release=True)
+    manager.shutdown(save_cache=True)
 
     assert server.cache_saves == 1
     assert not server.is_running()
@@ -199,6 +201,106 @@ def test_restart_saves_the_cache_of_the_replaced_server() -> None:
     manager.restart_language_server(LanguageServerId("python"))
 
     assert replaced_server.cache_saves == 2
+
+
+def _wait_until(condition, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
+
+
+@pytest.fixture
+def idle_shutdown_manager(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(LanguageServerManager, "_IDLE_CHECK_INTERVAL", 0.05)
+    factory = _CacheSavingLanguageServerFactory()
+    manager = LanguageServerManager.from_languages(
+        [LanguageServerId("python")], factory, project=_ProjectWithoutFiles(), idle_shutdown_timeout=0.3
+    )
+    yield manager, factory
+    manager.shutdown()
+
+
+def test_idle_language_server_is_stopped_with_its_cache_saved_and_restarted_on_next_use(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+    idle_server = factory.created[0]
+
+    assert _wait_until(lambda: not idle_server.is_running())
+    assert idle_server.cache_saves == 1
+
+    restarted = manager.get_language_server("main.py")
+    assert restarted is not idle_server
+    assert restarted.is_running()
+
+
+def test_language_server_in_use_is_not_stopped(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+
+    for _ in range(20):
+        manager.get_language_server("main.py")
+        time.sleep(0.05)
+
+    assert len(factory.created) == 1
+    assert factory.created[0].is_running()
+
+
+def test_idle_time_of_a_language_server_used_while_in_use_counts_from_the_end_of_the_use(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+
+    with manager.in_use():
+        next(manager.iter_language_servers())
+        time.sleep(1.0)
+    time.sleep(0.15)
+
+    assert factory.created[0].is_running()
+    assert _wait_until(lambda: not factory.created[0].is_running())
+
+
+def test_saving_caches_does_not_restart_an_idle_stopped_language_server(idle_shutdown_manager) -> None:
+    manager, factory = idle_shutdown_manager
+    assert _wait_until(lambda: not factory.created[0].is_running())
+
+    manager.save_all_caches()
+
+    assert len(factory.created) == 1
+
+
+@pytest.mark.python
+class TestProjectLanguageServerIdleShutdown:
+    """Tests for the idle shutdown timeout a project applies to its language servers (global setting and project override)."""
+
+    @pytest.fixture(autouse=True)
+    def _short_idle_check_interval(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(LanguageServerManager, "_IDLE_CHECK_INTERVAL", 0.05)
+
+    @staticmethod
+    def _has_running_language_server(project: Project) -> bool:
+        return next(project.get_language_server_manager_or_raise().iter_running_language_servers(), None) is not None
+
+    @pytest.mark.parametrize(("global_minutes", "project_minutes"), [(0.01, None), (15, 0.01)])
+    def test_idle_shutdown_after_configured_minutes(self, global_minutes: float, project_minutes: float | None) -> None:
+        with project_context(LanguageServerId.PYTHON) as project:
+            project.serena_config.ls_idle_shutdown_minutes = global_minutes
+            project.project_config.ls_idle_shutdown_minutes = project_minutes
+            manager = project.create_language_server_manager()
+
+            # 0.01 minutes must allow at least 0.6 seconds of idle time after the last use
+            start = time.monotonic()
+            manager.get_language_server("main.py")
+            assert _wait_until(lambda: not self._has_running_language_server(project), timeout=30)
+            assert time.monotonic() - start >= 0.6
+
+    def test_project_timeout_of_zero_keeps_language_servers_running_despite_global_setting(self) -> None:
+        with project_context(LanguageServerId.PYTHON) as project:
+            project.serena_config.ls_idle_shutdown_minutes = 0.005
+            project.project_config.ls_idle_shutdown_minutes = 0
+            project.create_language_server_manager()
+
+            time.sleep(1.0)
+
+            assert self._has_running_language_server(project)
 
 
 @dataclass
@@ -239,10 +341,10 @@ def test_restart_stops_previous_instance_whose_processes_outlive_it(manager_with
     assert m.exited_proc.poll() is not None, "the previous instance's surviving process should be stopped"
 
 
-def test_stop_all_releases_processes_of_exited_server_without_restarting_it(manager_with_exited_server):
+def test_shutdown_releases_processes_of_exited_server_without_restarting_it(manager_with_exited_server):
     m = manager_with_exited_server
 
-    m.manager.stop_all()
+    m.manager.shutdown()
 
     assert m.factory.created[m.ls_id] is m.exited, "an exited server should not be restarted only to be stopped"
     assert m.exited_proc.poll() is not None, "the exited server's surviving process should be stopped"
