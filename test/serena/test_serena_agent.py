@@ -993,6 +993,26 @@ class TestSerenaAgent:
         finally:
             agent.on_shutdown(timeout=5)
 
+    @pytest.mark.python
+    @pytest.mark.skipif(not language_server_tests_enabled(LanguageServerId.PYTHON), reason="python tests are disabled in this environment")
+    @pytest.mark.parametrize("excluded_apis", [[], ["lsp.count_symbols"]], ids=["available", "excluded"])
+    def test_system_prompt_instructs_to_count_symbols_before_directory_overview_if_available(self, serena_config, excluded_apis):
+        """
+        Scenario: the REPL interface with the count_symbols method available resp. excluded
+        Expected: the system prompt names the method and instructs to use it before requesting a directory overview
+            if and only if the method is available
+        """
+        serena_config.agent_interface = AgentInterface.REPL
+        serena_config.excluded_apis = list(excluded_apis)
+        agent = SerenaAgent(project="test_repo_python", serena_config=serena_config, context=SerenaAgentContext.from_name("desktop-app"))
+        agent.execute_task(lambda: None)
+        try:
+            system_prompt = agent.create_system_prompt()
+            assert ("`lsp.count_symbols`" in system_prompt) == (not excluded_apis)
+            assert ("Before requesting the overview of a directory" in system_prompt) == (not excluded_apis)
+        finally:
+            agent.on_shutdown(timeout=5)
+
     def _symbol_matches_expected_name(self, symbol: dict, expected_name: str) -> bool:
         return (
             symbol.get("name") == expected_name

@@ -25,6 +25,9 @@ prompts:
     {% if 'ToolMarkerSymbolicRead' in available_markers %}
     Symbols are identified by their `name_path` and `relative_path`.
     You can get an overview of the symbols in a file by using `{{ tool_names['get_symbols_overview'] }}`, or search for a specific symbol with `{{ tool_names['find_symbol'] }}`.
+    {% if 'count_symbols' in available_tools %}
+    Before requesting the overview of a directory, use `{{ tool_names['count_symbols'] }}` to find out how many symbols it comprises, unless you already know.
+    {% endif %}
     You only read the bodies of symbols when you need to (e.g. if you want to fully understand or edit it).
     For example, if you are working with Python code and already know that you need to read the body of the constructor of the class Foo, you can directly
     use `{{ tool_names['find_symbol'] }}` with name path pattern `Foo/__init__` and `include_body=True`. If you don't know yet which methods in `Foo` you need to read or edit,

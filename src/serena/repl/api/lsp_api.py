@@ -7,6 +7,7 @@ import os
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, Literal
 
 from serena.code_editor import LanguageServerCodeEditor
@@ -16,9 +17,11 @@ from serena.symbol import (
     LanguageServerSymbolDictGrouper,
     LanguageServerSymbolRetriever,
     ReferenceInLanguageServerSymbol,
+    SymbolCountEntry,
     SymbolDictGrouper,
 )
 from serena.tools import (
+    CountSymbolsTool,
     FindDeclarationTool,
     FindImplementationsTool,
     FindReferencingSymbolsTool,
@@ -51,7 +54,7 @@ class LspSymbolCollection(RepresentableViaRenderer):
     def __init__(
         self,
         symbols: list[LanguageServerSymbol],
-        renderer: "LspSymbolCollectionRenderer",
+        renderer: Renderer["LspSymbolCollection"],
         info_by_symbol: dict[LanguageServerSymbol, str] | None = None,
     ):
         """
@@ -213,6 +216,115 @@ class LspSymbolsOverviewRenderer(LspSymbolCollectionRenderer):
         return self._limit_length(result, shortened_result_factories=shortened_results)
 
 
+class LspDirectorySymbolsOverviewRenderer(Renderer[LspSymbolCollection]):
+    """
+    Renders the symbol overview of a directory, i.e. the symbol overview of each analyzable file in the directory
+    tree keyed by file path, falling back to a depth-0 overview, top-level symbol counts per file and finally
+    a summary if the length limit is exceeded.
+    """
+
+    def __init__(self, agent: "SerenaAgent", max_answer_chars: int, relative_path: str, depth: int, grouper: SymbolDictGrouper):
+        """
+        :param agent: the agent, from which the configured default length limit is taken
+        :param max_answer_chars: the maximum number of characters; -1 for the configured default
+        :param relative_path: the relative path of the directory
+        :param depth: the depth up to which descendants shall be retrieved;
+            -1 for a language-specific choice per file (see `default_overview_depth`)
+        :param grouper: the grouper to apply to the symbols of each file
+        """
+        super().__init__(agent, max_answer_chars)
+        self._relative_path = relative_path
+        self._requested_depth = depth
+        self._grouper = grouper
+        # The renderers convert the symbols of a single file without length limitation (which is applied to the
+        # directory overview as a whole). They are created here, because the agent is not retained.
+        depths = {0, depth} if depth != -1 else {0, 1}
+        self._file_renderers = {d: LspSymbolCollectionRenderer(agent, -1, _overview_output_params(d), grouper=grouper) for d in depths}
+
+    def render(self, obj: LspSymbolCollection) -> str:
+        symbols_by_file: defaultdict[str, list[LanguageServerSymbol]] = defaultdict(list)
+        for symbol in obj.symbols:
+            symbols_by_file[PurePath(symbol.relative_path or "unknown").as_posix()].append(symbol)
+        file_paths = sorted(symbols_by_file, key=str.lower)
+
+        def effective_depth(relative_path: str) -> int:
+            return default_overview_depth(relative_path) if self._requested_depth == -1 else self._requested_depth
+
+        def make_file_overviews(depth_by_file: dict[str, int]) -> str:
+            file_overviews: dict[str, Any] = {}
+            for file_path in file_paths:
+                symbol_dicts = self._file_renderers[depth_by_file[file_path]].symbol_dicts_(symbols_by_file[file_path], {})
+                file_overviews[file_path] = self._grouper.group(symbol_dicts)
+            return self._to_json(file_overviews)
+
+        def make_depth_0_result() -> str:
+            return "Depth 0 overview:\n" + make_file_overviews(dict.fromkeys(file_paths, 0))
+
+        def make_file_counts() -> str:
+            return "Symbol counts per file:\n" + self._to_json({file_path: len(symbols_by_file[file_path]) for file_path in file_paths})
+
+        def make_summary() -> str:
+            return f"{len(obj)} symbols in {len(file_paths)} files in {self._relative_path}"
+
+        # shortened results, from least to most aggressive shortening
+        shortened_results: list[Callable[[], str]] = [make_file_counts, make_summary]
+        if any(effective_depth(file_path) > 0 for file_path in file_paths):
+            shortened_results.insert(0, make_depth_0_result)
+
+        return self._limit_length(
+            make_file_overviews({file_path: effective_depth(file_path) for file_path in file_paths}),
+            shortened_result_factories=shortened_results,
+        )
+
+
+class LspSymbolCounts(RepresentableViaRenderer):
+    """
+    The symbols a symbol overview of a path would return, counted per depth level (see `SymbolCountEntry`).
+    """
+
+    entry: SymbolCountEntry
+
+    def __init__(self, entry: SymbolCountEntry, renderer: "LspSymbolCountsRenderer"):
+        """
+        :param entry: the symbol counts of the path and of its direct children
+        :param renderer: the renderer to use for representing the counts
+        """
+        super().__init__(renderer)
+        self.entry = entry
+
+
+class LspSymbolCountsRenderer(Renderer[LspSymbolCounts]):
+    """
+    Renders symbol counts as JSON, falling back to the subdirectory entries only and finally the totals
+    if the length limit is exceeded.
+    """
+
+    @staticmethod
+    def _entry_dict(entry: SymbolCountEntry) -> dict[str, Any]:
+        return {
+            "path": entry.relative_path,
+            "files": entry.file_count,
+            "counts_by_depth": list(entry.counts.counts_by_depth),
+        }
+
+    def render(self, obj: LspSymbolCounts) -> str:
+        entry = obj.entry
+
+        def make_result(children: Sequence[SymbolCountEntry] | None) -> str:
+            result = self._entry_dict(entry)
+            if children is not None:
+                result["children"] = [self._entry_dict(child) for child in children]
+            return self._to_json(result)
+
+        return self._limit_length(
+            make_result(entry.children),
+            shortened_result_factories=[
+                lambda: make_result([child for child in entry.children if child.is_directory]),
+                lambda: make_result(None),
+            ],
+        )
+
+
 class LspReferenceCollection(RepresentableViaRenderer):
     """
     The references to a symbol (`ReferenceInLanguageServerSymbol`).
@@ -306,6 +418,24 @@ def _is_not_low_level(symbol: LanguageServerSymbol) -> bool:
     return not symbol.is_low_level()
 
 
+def default_overview_depth(relative_path: str) -> int:
+    """:return: the depth a symbol overview uses by default for the given file"""
+    return 1 if relative_path.endswith((".java", ".kt")) else 0
+
+
+def _overview_output_params(depth: int) -> SymbolOutputParams:
+    """:return: the output parameters of a symbol overview with the given depth"""
+    return SymbolOutputParams(
+        name_path=False,
+        name=True,
+        depth=depth,
+        kind=True,
+        relative_path=False,
+        location=False,
+        child_inclusion_predicate=_is_not_low_level,
+    )
+
+
 class LspApi(FacadeApi):
     FILE_LEVEL_DIAGNOSTIC_BUCKET = "<file>"
     """the name path under which diagnostics that cannot be mapped to a symbol are grouped"""
@@ -349,6 +479,32 @@ class LspApi(FacadeApi):
 
     def _create_ls_code_editor(self, symbol_retriever: LanguageServerSymbolRetriever | None = None) -> LanguageServerCodeEditor:
         return LanguageServerCodeEditor(symbol_retriever or self._create_symbol_retriever())
+
+    def _is_file(self, relative_path: str) -> bool:
+        """:param relative_path: the relative path to a file or directory"""
+        return os.path.isfile(os.path.join(self._get_project().project_root, relative_path))
+
+    def _get_symbols_by_file(self, relative_path: str) -> dict[str, list[LanguageServerSymbol]]:
+        """
+        The symbols a symbol overview of the given path consists of (used by `get_symbols_overview` and
+        `count_symbols` alike, such that their results are consistent by construction).
+
+        :param relative_path: the relative path to the file or directory to retrieve the symbols of
+        :return: the top-level symbols of the file or of all analyzable files in the directory tree, keyed by file path
+        """
+        project = self._get_project()
+        project.validate_relative_path(relative_path)
+
+        if not os.path.exists(os.path.join(project.project_root, relative_path)):
+            raise FileNotFoundError(f"File or directory {relative_path} does not exist in the project.")
+
+        symbol_retriever = self._create_symbol_retriever()
+        if self._is_file(relative_path) and not symbol_retriever.can_analyze_file(relative_path):
+            raise ValueError(
+                f"Cannot extract symbols from file {relative_path}. "
+                f"Active language servers: {[l.get_key() for l in self._agent.get_active_language_server_ids()]}"
+            )
+        return symbol_retriever.get_symbol_overview(relative_path)
 
     @staticmethod
     def _request_info(
@@ -396,49 +552,60 @@ class LspApi(FacadeApi):
     @facade_method(uses_project_server=True, corresponding_tool=GetSymbolsOverviewTool)
     def get_symbols_overview(self, relative_path: str, depth: int = -1, max_answer_chars: int = -1) -> LspSymbolCollection:
         """
-        Gets an overview of the symbols defined in the given file (classes, methods, fields, functions, etc.)
+        Gets an overview of the symbols defined in the given file or directory (classes, methods, fields, functions, etc.)
 
         Returns STRUCTURE only, without bodies. This is the cheap, structure-first way to learn what a file
         contains: it costs far less context than reading the whole file.
 
-        :param relative_path: the relative path to the file to get the overview of
+        For a directory, the symbols of all analyzable files in the directory tree are returned, grouped by file.
+        Such an overview can be very large: unless you already know the scope of the directory, call
+        `count_symbols` first and narrow the path if necessary.
+
+        :param relative_path: the relative path to the file or directory to get the overview of
         :param depth: depth up to which descendants shall be retrieved.
             Default (-1) results in a language specific choice: 1 for java and kotlin and 0 for other languages
-        :return: the top-level symbols of the file
+        :return: the top-level symbols of the file; for a directory, the symbols of all contained files, grouped by file
         """
-        # Note: file system sync not required (relevant file is opened in the language server explicitly)
+        # Note: file system sync not required (relevant files are opened in the language server explicitly)
 
-        self._get_project().validate_relative_path(relative_path)
-
-        if depth == -1:
-            depth = 1 if relative_path.endswith((".java", ".kt")) else 0
-
-        symbol_retriever = self._create_symbol_retriever()
-
-        # the symbol overview is capable of working with both files and directories, but we require a file
-        file_path = os.path.join(self._get_project().project_root, relative_path)
-        if not os.path.exists(file_path):
-            raise FileNotFoundError(f"File or directory {relative_path} does not exist in the project.")
-        if os.path.isdir(file_path):
-            raise ValueError(f"Expected a file path, but got a directory path: {relative_path}. ")
-        if not symbol_retriever.can_analyze_file(relative_path):
-            raise ValueError(
-                f"Cannot extract symbols from file {relative_path}. "
-                f"Active language servers: {[l.get_key() for l in self._agent.get_active_language_server_ids()]}"
+        symbols_by_file = self._get_symbols_by_file(relative_path)
+        symbols = [symbol for file_symbols in symbols_by_file.values() for symbol in file_symbols]
+        if self._is_file(relative_path):
+            if depth == -1:
+                depth = default_overview_depth(relative_path)
+            renderer: Renderer[LspSymbolCollection] = LspSymbolsOverviewRenderer(
+                self._agent, max_answer_chars, _overview_output_params(depth), grouper=self.overview_grouper_
             )
-
-        symbols = symbol_retriever.get_symbol_overview(relative_path)[relative_path]
-        output_params = SymbolOutputParams(
-            name_path=False,
-            name=True,
-            depth=depth,
-            kind=True,
-            relative_path=False,
-            location=False,
-            child_inclusion_predicate=_is_not_low_level,
-        )
-        renderer = LspSymbolsOverviewRenderer(self._agent, max_answer_chars, output_params, grouper=self.overview_grouper_)
+        else:
+            renderer = LspDirectorySymbolsOverviewRenderer(
+                self._agent, max_answer_chars, relative_path=relative_path, depth=depth, grouper=self.overview_grouper_
+            )
         return LspSymbolCollection(symbols, renderer)
+
+    @facade_method(uses_project_server=True, corresponding_tool=CountSymbolsTool)
+    def count_symbols(self, relative_path: str, depth: int = 1, max_answer_chars: int = -1) -> LspSymbolCounts:
+        """
+        Counts the symbols that a symbol overview (see get_symbols_overview) of the given file or directory
+        would return, enabling you to estimate the scope of the overview before requesting it.
+
+        For a directory, the counts for the directory as a whole are reported together with those of each
+        direct subdirectory and file, which allows you to select a suitably sized subdirectory.
+        Call this before requesting the overview of a directory, unless you already know the scope of what
+        is contained in it.
+
+        :param relative_path: the relative path to the file or directory to count the symbols of
+        :param depth: the maximum depth level to count for; counts are reported for the levels 0..depth.
+            Note that a symbol overview uses depth 1 by default for java and kotlin files and 0 for other files.
+            Default 1.
+        :param max_answer_chars: if the result is longer than this number of characters, a shortened result is returned.
+            -1 means the default value from the config will be used.
+            Don't adjust unless there is really no other way to get the information required for the task.
+        :return: the symbol counts of the path and of its direct children
+        """
+        if depth < 0:
+            raise ValueError(f"depth must be a non-negative integer, got {depth=}.")
+        entry = SymbolCountEntry.from_symbols_by_file(relative_path, self._get_symbols_by_file(relative_path), depth, _is_not_low_level)
+        return LspSymbolCounts(entry, LspSymbolCountsRenderer(self._agent, max_answer_chars))
 
     @facade_method(uses_project_server=True, corresponding_tool=FindSymbolTool)
     def find_symbol(

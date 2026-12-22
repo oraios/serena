@@ -1,10 +1,19 @@
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from serena.jetbrains.jetbrains_types import SymbolDTO, SymbolDTOKey
 from serena.project import Project
-from serena.symbol import LanguageServerSymbol, LanguageServerSymbolRetriever, NamePathComponent, NamePathMatcher
+from serena.symbol import (
+    LanguageServerSymbol,
+    LanguageServerSymbolRetriever,
+    NamePathComponent,
+    NamePathMatcher,
+    SymbolCountEntry,
+    SymbolCounts,
+)
+from solidlsp.ls_types import SymbolKind
 from test.solidlsp.conftest import PYTHON_BACKEND_LANGUAGES
 
 
@@ -445,3 +454,229 @@ class TestHoverBudget:
         # Global budget is 10s, all 3 should succeed
         assert call_count == 3
         assert all(info is not None for info in result.values())
+
+
+def _symbol(name: str, kind: SymbolKind, *children: dict) -> dict:
+    """A synthetic unified symbol information with the given children."""
+    return {"name": name, "kind": kind, "children": list(children)}
+
+
+def _not_low_level(symbol: LanguageServerSymbol) -> bool:
+    return not symbol.is_low_level()
+
+
+def _count_symbol_dicts(symbol_dict: dict) -> int:
+    """The number of symbol dictionaries in a rendered symbol tree."""
+    return 1 + sum(_count_symbol_dicts(child) for child in symbol_dict.get("children", []))
+
+
+# a synthetic symbol tree with nested classes, methods, fields, variables and constants
+_OUTER_CLASS = _symbol(
+    "Outer",
+    SymbolKind.Class,
+    _symbol(
+        "Inner",
+        SymbolKind.Class,
+        _symbol("deep_method", SymbolKind.Method, _symbol("local_variable", SymbolKind.Variable)),
+        _symbol("INNER_CONSTANT", SymbolKind.Constant),
+    ),
+    _symbol("outer_method", SymbolKind.Method),
+    _symbol("outer_field", SymbolKind.Field),
+    _symbol("OUTER_CONSTANT", SymbolKind.Constant),
+)
+_TOP_LEVEL_FUNCTION = _symbol("top_level_function", SymbolKind.Function, _symbol("nested_function", SymbolKind.Function))
+_TOP_LEVEL_VARIABLE = _symbol("TOP_LEVEL_VARIABLE", SymbolKind.Variable)
+_SYMBOL_TREES = (_OUTER_CLASS, _TOP_LEVEL_FUNCTION, _TOP_LEVEL_VARIABLE)
+
+
+class TestSymbolCounts:
+    def test_add_two_counts_sums_each_depth_level(self) -> None:
+        """Scenario: adding two symbol counts. Expected: the counts are summed depth level by depth level."""
+        assert SymbolCounts((1, 2, 3)) + SymbolCounts((10, 20, 30)) == SymbolCounts((11, 22, 33))
+
+    def test_add_zeros_to_counts_leaves_counts_unchanged(self) -> None:
+        """Scenario: adding zero counts to symbol counts and vice versa. Expected: the symbol counts are unchanged."""
+        counts = SymbolCounts((3, 5))
+
+        assert SymbolCounts.zeros(2) + counts == counts
+        assert counts + SymbolCounts.zeros(2) == counts
+
+    def test_zeros_with_three_levels_is_three_zero_entries(self) -> None:
+        """Scenario: creating zero counts for three depth levels. Expected: three zero entries."""
+        assert SymbolCounts.zeros(3).counts_by_depth == (0, 0, 0)
+
+
+class TestCountSymbolsByDepth:
+    @pytest.mark.parametrize("max_depth", [0, 1, 2])
+    @pytest.mark.parametrize("with_predicate", [False, True], ids=["all_children", "without_low_level_children"])
+    def test_count_symbols_by_depth_symbol_tree_matches_to_dict(self, max_depth: int, with_predicate: bool) -> None:
+        """
+        Scenario: symbol trees with nested classes, methods, variables and constants, counted up to the given maximum depth
+        Expected: for every depth level, the count equals the number of symbol dictionaries `to_dict` actually produces
+        """
+        child_inclusion_predicate = _not_low_level if with_predicate else None
+
+        for symbol_root in _SYMBOL_TREES:
+            symbol = LanguageServerSymbol(symbol_root)
+            actual_counts = tuple(
+                _count_symbol_dicts(symbol.to_dict(depth=depth, name=True, kind=True, child_inclusion_predicate=child_inclusion_predicate))
+                for depth in range(max_depth + 1)
+            )
+
+            assert symbol.count_symbols_by_depth(max_depth, child_inclusion_predicate).counts_by_depth == actual_counts
+
+    def test_count_symbols_by_depth_without_predicate_counts_all_children(self) -> None:
+        """
+        Scenario: counting the symbols of the synthetic tree without a child inclusion predicate
+        Expected: all children are counted at every depth level
+        """
+        counts = LanguageServerSymbol(_OUTER_CLASS).count_symbols_by_depth(2)
+
+        assert counts.counts_by_depth == (1, 5, 7)
+
+    def test_count_symbols_by_depth_with_predicate_skips_low_level_children(self) -> None:
+        """
+        Scenario: counting the symbols of the synthetic tree with the overview's predicate
+        Expected: fields, variables and constants below the top level are not counted
+        """
+        counts = LanguageServerSymbol(_OUTER_CLASS).count_symbols_by_depth(2, _not_low_level)
+
+        assert counts.counts_by_depth == (1, 3, 4)
+
+    @pytest.mark.parametrize(
+        "kind",
+        [SymbolKind.Class, SymbolKind.Function, SymbolKind.Method, SymbolKind.Variable, SymbolKind.Constant, SymbolKind.Field],
+    )
+    def test_count_symbols_by_depth_top_level_symbol_of_any_kind_is_counted(self, kind: SymbolKind) -> None:
+        """
+        Scenario: a top-level symbol of a low-level kind with a predicate that would exclude such children
+        Expected: the top-level symbol is counted anyway
+        """
+        counts = LanguageServerSymbol(_symbol("symbol", kind)).count_symbols_by_depth(1, _not_low_level)
+
+        assert counts.counts_by_depth == (1, 1)
+
+    @pytest.mark.parametrize("max_depth", [0, 1, 2, 3])
+    def test_count_symbols_by_depth_result_covers_levels_up_to_max_depth(self, max_depth: int) -> None:
+        """
+        Scenario: counting symbols up to a maximum depth
+        Expected: the result has one entry for each depth level from 0 to the maximum depth
+        """
+        counts = LanguageServerSymbol(_OUTER_CLASS).count_symbols_by_depth(max_depth)
+
+        assert len(counts.counts_by_depth) == max_depth + 1
+
+
+def _symbols(*symbol_roots: dict) -> list[LanguageServerSymbol]:
+    return [LanguageServerSymbol(symbol_root) for symbol_root in symbol_roots]
+
+
+class TestSymbolCountEntry:
+    def test_from_symbols_by_file_directory_has_subtree_totals_and_direct_children(self) -> None:
+        """
+        Scenario: symbols of files in a directory tree, counted for the root of the tree
+        Expected: the totals cover the whole tree; the direct subdirectories (first, with their subtree totals and without
+            children) and the direct files are reported, each sorted by path ignoring case
+        """
+        symbols_by_file = {
+            "src/Zed/e.py": _symbols(_symbol("e", SymbolKind.Function)),
+            "src/a.py": _symbols(_symbol("a", SymbolKind.Class, _symbol("a_method", SymbolKind.Method))),
+            "src/sub/deep/d.py": _symbols(
+                _symbol("d", SymbolKind.Class, _symbol("d_method", SymbolKind.Method), _symbol("d_variable", SymbolKind.Variable))
+            ),
+            "src/sub/b.py": _symbols(_symbol("b", SymbolKind.Class), _symbol("c", SymbolKind.Class)),
+        }
+
+        entry = SymbolCountEntry.from_symbols_by_file("src", symbols_by_file, max_depth=1, child_inclusion_predicate=_not_low_level)
+
+        assert entry == SymbolCountEntry(
+            relative_path="src",
+            is_directory=True,
+            file_count=4,
+            counts=SymbolCounts((5, 7)),
+            children=(
+                SymbolCountEntry("src/sub", True, 2, SymbolCounts((3, 4)), ()),
+                SymbolCountEntry("src/Zed", True, 1, SymbolCounts((1, 1)), ()),
+                SymbolCountEntry("src/a.py", False, 1, SymbolCounts((1, 2)), ()),
+            ),
+        )
+
+    @pytest.mark.parametrize("root_path", ["", "."], ids=["empty", "dot"])
+    def test_from_symbols_by_file_root_path_is_dot_with_top_level_children(self, root_path: str) -> None:
+        """
+        Scenario: counting the symbols of the project root, given as empty path or as "."
+        Expected: the entry's path is "." and the top-level directories and files are the direct children
+        """
+        symbols_by_file = {
+            "main.py": _symbols(_symbol("main", SymbolKind.Function)),
+            "pkg/mod.py": _symbols(_symbol("mod", SymbolKind.Class)),
+        }
+
+        entry = SymbolCountEntry.from_symbols_by_file(root_path, symbols_by_file, max_depth=1, child_inclusion_predicate=_not_low_level)
+
+        assert entry == SymbolCountEntry(
+            relative_path=".",
+            is_directory=True,
+            file_count=2,
+            counts=SymbolCounts((2, 2)),
+            children=(
+                SymbolCountEntry("pkg", True, 1, SymbolCounts((1, 1)), ()),
+                SymbolCountEntry("main.py", False, 1, SymbolCounts((1, 1)), ()),
+            ),
+        )
+
+    def test_from_symbols_by_file_file_is_single_entry_without_children(self) -> None:
+        """
+        Scenario: the requested path is one of the files
+        Expected: a single file entry without children
+        """
+        symbols_by_file = {"src/a.py": _symbols(_symbol("a", SymbolKind.Class, _symbol("a_method", SymbolKind.Method)))}
+
+        entry = SymbolCountEntry.from_symbols_by_file("./src/a.py", symbols_by_file, max_depth=1, child_inclusion_predicate=_not_low_level)
+
+        assert entry == SymbolCountEntry("src/a.py", False, 1, SymbolCounts((1, 2)), ())
+
+    def test_from_symbols_by_file_without_files_has_zero_counts(self) -> None:
+        """
+        Scenario: no symbols were found for the requested directory
+        Expected: no files, zero counts and no children
+        """
+        entry = SymbolCountEntry.from_symbols_by_file("src/empty", {}, max_depth=1, child_inclusion_predicate=_not_low_level)
+
+        assert entry == SymbolCountEntry("src/empty", True, 0, SymbolCounts((0, 0)), ())
+
+    def test_from_symbols_by_file_normalizes_os_specific_paths(self) -> None:
+        """
+        Scenario: the requested directory and the file paths use the operating system's path separators
+        Expected: all paths in the result use "/" as separator and have no trailing separator
+        """
+        os_path = lambda *components: str(Path(*components))
+        symbols_by_file = {
+            os_path("src", "a.py"): _symbols(_symbol("a", SymbolKind.Function)),
+            os_path("src", "sub", "b.py"): _symbols(_symbol("b", SymbolKind.Function)),
+        }
+
+        entry = SymbolCountEntry.from_symbols_by_file(
+            os_path("src"), symbols_by_file, max_depth=0, child_inclusion_predicate=_not_low_level
+        )
+
+        assert entry.relative_path == "src"
+        assert [child.relative_path for child in entry.children] == ["src/sub", "src/a.py"]
+
+    def test_from_symbols_by_file_file_not_below_requested_path_is_direct_file_child(self) -> None:
+        """
+        Scenario: a file is reported with a path that is not below the requested directory (as happens for a symlinked
+            directory, which language servers report by its target)
+        Expected: the file is a direct file child at its reported path and is included in the totals
+        """
+        symbols_by_file = {"target/source.py": _symbols(_symbol("source_function", SymbolKind.Function))}
+
+        entry = SymbolCountEntry.from_symbols_by_file("alias", symbols_by_file, max_depth=0, child_inclusion_predicate=_not_low_level)
+
+        assert entry == SymbolCountEntry(
+            relative_path="alias",
+            is_directory=True,
+            file_count=1,
+            counts=SymbolCounts((1,)),
+            children=(SymbolCountEntry("target/source.py", False, 1, SymbolCounts((1,)), ()),),
+        )
