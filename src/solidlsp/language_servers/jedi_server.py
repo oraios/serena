@@ -4,14 +4,19 @@ Provides Python specific instantiation of the LanguageServer class. Contains var
 # SPDX-License-Identifier: MIT
 
 import ast
+import bisect
+import io
 import logging
 import threading
+import tokenize
+from collections.abc import Hashable
+from typing import cast
 
 from overrides import override
 
-from solidlsp.ls import LSPFileBuffer, SolidLanguageServer
+from solidlsp import ls_types
+from solidlsp.ls import DocumentSymbols, LSPFileBuffer, SolidLanguageServer, SymbolBodyFactory
 from solidlsp.ls_config import LanguageServerConfig
-from solidlsp.lsp_protocol_handler.lsp_types import DocumentSymbol, SymbolInformation
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
 from solidlsp.settings import SolidLSPSettings
 
@@ -33,66 +38,80 @@ class JediServer(SolidLanguageServer):
             ProcessLaunchInfo(cmd="jedi-language-server", cwd=repository_root_path),
             "python",
             solidlsp_settings,
-            # version 2: symbol ranges are extended to include decorators (see _request_raw_document_symbols)
-            cache_version_raw_document_symbols=2,
         )
 
     @override
-    def _request_raw_document_symbols(
-        self, relative_file_path: str, file_data: LSPFileBuffer | None
-    ) -> list[SymbolInformation] | list[DocumentSymbol] | None:
+    def _document_symbols_cache_fingerprint(self) -> Hashable | None:
+        build_document_symbols_version = 1
+        return build_document_symbols_version
+
+    @override
+    def _build_document_symbols_from_raw_symbols(self, relative_file_path: str, file_buffer: LSPFileBuffer) -> DocumentSymbols:
         """
         Override to make the range of a decorated function or class start at its first decorator.
 
         jedi-language-server starts these ranges at the `def`/`class` line, so the decorators were neither part
         of the symbol body nor respected by edits relative to the symbol (e.g. `insert_before_symbol` inserted
         content between the decorators and the definition). Pyright includes the decorators in the range.
+
+        IMPORTANT: Update `_document_symbols_cache_fingerprint` when changing this method.
         """
-        with self._open_file_context(relative_file_path, file_buffer=file_data) as fd:
-            symbols = super()._request_raw_document_symbols(relative_file_path, fd)
-            if symbols:
-                self._extend_ranges_to_decorators(symbols, fd.contents)
-            return symbols
+        document_symbols = super()._build_document_symbols_from_raw_symbols(relative_file_path, file_buffer)
+        decorator_starts = self._find_decorator_starts(file_buffer.contents)
+        if not decorator_starts:
+            return document_symbols
+
+        body_factory = SymbolBodyFactory(file_buffer)
+        for symbol in document_symbols.iter_symbols():
+            name_start = symbol["selectionRange"]["start"]
+            decorator_start = decorator_starts.get((name_start["line"], name_start["character"]))
+            if decorator_start is None:
+                continue
+            line, character = decorator_start
+            # the nested range and location dictionaries are shared with the cached raw symbols, so replace them
+            # instead of modifying them
+            location = symbol["location"]
+            extended_range = ls_types.Range(start=ls_types.Position(line=line, character=character), end=location["range"]["end"])
+            symbol["location"] = cast(ls_types.Location, {**location, "range": extended_range})
+            if "range" in symbol:
+                symbol["range"] = extended_range
+            # the body holds the coordinates it was created with
+            symbol.pop("body", None)
+            symbol["body"] = body_factory.create_symbol_body(symbol)
+        return document_symbols
 
     @staticmethod
-    def _extend_ranges_to_decorators(symbols: list[SymbolInformation] | list[DocumentSymbol], source: str) -> None:
+    def _find_decorator_starts(source: str) -> dict[tuple[int, int], tuple[int, int]]:
         """
-        Moves the range start of each symbol defined on the line of a decorated function or class
-        to the start of the first decorator line (in place).
+        :param source: the source code of a Python file
+        :return: a mapping from the position of the name of each decorated function or class to the position of
+            the `@` of its first decorator, both as 0-based (line, character) tuples; empty if the source is invalid
         """
         try:
             tree = ast.parse(source)
-        except (SyntaxError, ValueError):
-            return
-        lines = source.splitlines()
-        # maps the (0-based) line of a decorated definition to the (0-based) line of its first decorator
-        decorator_start_lines: dict[int, int] = {}
+            tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+        except (SyntaxError, ValueError, tokenize.TokenError):
+            return {}
+        token_starts = [token.start for token in tokens]
+
+        result: dict[tuple[int, int], tuple[int, int]] = {}
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and node.decorator_list:
-                decorator_start_lines[node.lineno - 1] = min(d.lineno for d in node.decorator_list) - 1
-
-        def adjust(rng: dict) -> None:
-            start = rng.get("start")
-            if start is None:
-                return
-            decorator_line = decorator_start_lines.get(start.get("line", -1))
-            if decorator_line is None or decorator_line >= len(lines):
-                return
-            decorator_text = lines[decorator_line]
-            start["line"] = decorator_line
-            start["character"] = len(decorator_text) - len(decorator_text.lstrip())
-
-        def visit(symbol: dict) -> None:
-            if "range" in symbol:
-                adjust(symbol["range"])
-            location = symbol.get("location")
-            if location is not None and "range" in location:
-                adjust(location["range"])
-            for child in symbol.get("children") or []:
-                visit(child)
-
-        for symbol in symbols:
-            visit(symbol)  # type: ignore[arg-type]
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) or not node.decorator_list:
+                continue
+            # The AST provides only the position of the decorator expression, which can be on a later line than the `@`.
+            # Between the two, there can be only opening parentheses, comments and line breaks.
+            decorator = node.decorator_list[0]
+            at_index = bisect.bisect_left(token_starts, (decorator.lineno, decorator.col_offset)) - 1
+            while tokens[at_index].string != "@":
+                at_index -= 1
+            # the name is the token following `def` or `class`
+            name_index = bisect.bisect_left(token_starts, (node.lineno, node.col_offset))
+            while tokens[name_index].string not in ("def", "class"):
+                name_index += 1
+            name_line, name_character = token_starts[name_index + 1]
+            at_line, at_character = token_starts[at_index]
+            result[name_line - 1, name_character] = (at_line - 1, at_character)
+        return result
 
     @override
     def is_ignored_dirname(self, dirname: str) -> bool:
