@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: MIT
 
 import logging
+import os
+import sys
+import typing
+from pathlib import Path
 from typing import Any, Optional
 
 from sensai.util.pickle import dump_pickle, load_pickle
@@ -28,3 +32,83 @@ def load_cache(path: str, version: Any, loader: SafePickleLoader | None = None) 
 def save_cache(path: str, version: Any, obj: Any) -> None:
     data = {"__cache_version": version, "obj": obj}
     dump_pickle(data, path)
+
+
+TValue = typing.TypeVar("TValue")
+
+
+class RelativePathCache(typing.Generic[TValue]):
+    """
+    A cache that stores data keyed by relative file paths and where values are tuples (hash, value),
+    the hash identifying the file content.
+    """
+
+    def __init__(self, storage_file_path: Path, name: str, version: Any, loader: SafePickleLoader) -> None:
+        self._storage_file_path = storage_file_path
+        self._name = name
+        self._version = version
+        self._loader = loader
+        self._data: dict[str, tuple[str, TValue]] = {}
+        self._is_modified = False
+        is_windows = sys.platform == "win32"
+        self._apply_normalisation = is_windows
+        if self._storage_file_path.exists():
+            self._load()
+
+    def _normalise_relative_path(self, relative_path: str) -> str:
+        if self._apply_normalisation:
+            return relative_path.replace(os.sep, "/")
+        else:
+            return relative_path
+
+    def _load(self) -> None:
+        path_str = str(self._storage_file_path)
+        log.info("Loading %s from %s", self._name, path_str)
+        try:
+            data = load_cache(path_str, self._version, loader=self._loader)
+            if data is not None:
+                if self._apply_normalisation:
+                    self._data = {self._normalise_relative_path(rel_path): v for rel_path, v in data.items()}
+                else:
+                    self._data = data
+                self._is_modified = False
+                log.info("Loaded %d entries from %s.", len(data), self._name)
+        except Exception as e:
+            # cache can become corrupt, so just skip loading it
+            log.warning(
+                "Failed to load document symbols cache from %s (%s); Ignoring cache.",
+                path_str,
+                e,
+            )
+
+    def save(self) -> None:
+        path_str = str(self._storage_file_path)
+        if not self._is_modified:
+            log.debug("No changes to %s, skipping save", self._name)
+            return
+
+        log.info("Saving updated %s to %s", self._name, path_str)
+        try:
+            save_cache(path_str, self._version, self._data)
+            self._is_modified = False
+        except Exception as e:
+            log.error(
+                "Failed to save document symbols cache to %s (%s). Note: this may have resulted in a corrupted cache file.",
+                path_str,
+                e,
+            )
+
+    def put(self, relative_path: str, file_hash: str, value: TValue) -> None:
+        relative_path = self._normalise_relative_path(relative_path)
+        self._data[relative_path] = (file_hash, value)
+        self._is_modified = True
+
+    def get_value(self, relative_path: str, file_hash: str) -> Optional[TValue]:
+        relative_path = self._normalise_relative_path(relative_path)
+        entry = self._data.get(relative_path)
+        if entry is None:
+            return None
+        stored_hash, value = entry
+        if stored_hash != file_hash:
+            return None
+        return value
