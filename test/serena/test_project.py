@@ -1,6 +1,7 @@
 import logging
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 
 from serena.config.serena_config import ProjectConfig, SerenaConfig
 from serena.project import Project, merge_ls_specific_settings
+from serena.util.inspection import compute_language_server_support_composition
 from solidlsp.ls_config import LanguageServerId
 
 
@@ -371,6 +373,73 @@ class TestProjectIgnoreRulesWithGlobalPathsAndGitignore:
         assert project.is_ignored_path(str(self.project_path / "dist" / "bundle.js"))
         # Non-ignored file
         assert not project.is_ignored_path(str(self.project_path / "main.py"))
+
+
+class TestIgnoreRulesRobustness:
+    """
+    Tests that a single unusual directory or .gitignore line does not affect the rest of the project,
+    in particular its other ignore rules.
+    """
+
+    @staticmethod
+    def _create_project_files(project_path: Path, gitignore_content: bytes = b"*.log\n") -> None:
+        project_path.mkdir()
+        (project_path / ".gitignore").write_bytes(gitignore_content)
+        (project_path / "main.py").touch()
+        (project_path / "debug.log").touch()
+
+    @staticmethod
+    def _assert_project_is_usable(project_path: Path) -> None:
+        project = Project(
+            project_root=str(project_path),
+            project_config=ProjectConfig(project_name="test_project", language_servers=[LanguageServerId.PYTHON]),
+            serena_config=SerenaConfig().with_headless_mode_overrides(),
+        )
+        assert project.is_ignored_path("debug.log")
+        assert not project.is_ignored_path("main.py")
+        assert [f.rel_path for f in project.gather_source_files()] == ["main.py"]
+
+        # language server detection, as applied when the project is created
+        assert compute_language_server_support_composition(str(project_path)) == {LanguageServerId.PYTHON: 100.0}
+
+    @pytest.mark.parametrize("invalid_pattern", ["bin\\", "*.[9-0]"])
+    def test_invalid_gitignore_pattern(self, tmp_path: Path, invalid_pattern: str) -> None:
+        """A pattern that cannot be compiled, e.g. a Windows-style directory, is skipped."""
+        project_path = tmp_path / "project"
+        self._create_project_files(project_path, gitignore_content=f"{invalid_pattern}\n*.log\n".encode())
+        self._assert_project_is_usable(project_path)
+
+    def test_gitignore_with_byte_order_mark(self, tmp_path: Path) -> None:
+        project_path = tmp_path / "project"
+        self._create_project_files(project_path, gitignore_content=b"\xef\xbb\xbf*.log\n")
+        self._assert_project_is_usable(project_path)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Directory junctions exist on Windows only")
+    def test_broken_junction(self, tmp_path: Path) -> None:
+        """A junction whose target no longer exists looks like an ordinary directory until it is scanned (#1435)."""
+        project_path = tmp_path / "project"
+        self._create_project_files(project_path)
+        target_path = tmp_path / "target"
+        target_path.mkdir()
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(project_path / "linked"), str(target_path)], check=True, capture_output=True)
+        target_path.rmdir()
+        self._assert_project_is_usable(project_path)
+
+    def test_directory_deleted_before_scan(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project_path = tmp_path / "project"
+        self._create_project_files(project_path)
+        deleted_path = project_path / "deleted"
+        deleted_path.mkdir()
+        scandir = os.scandir
+
+        def scandir_with_deleted_directory(path):
+            # simulate that another process deletes the directory before it is scanned
+            if Path(path) == deleted_path:
+                raise FileNotFoundError(path)
+            return scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir_with_deleted_directory)
+        self._assert_project_is_usable(project_path)
 
 
 class TestMergeLsSpecificSettings:
