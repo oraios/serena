@@ -594,12 +594,14 @@ class SolidLanguageServer(ABC):
             "raw document symbol cache",
             self._raw_document_symbols_cache_version(),
             loader=self._cache_loader,
+            root_path=self.repository_root_path,
         )
         self._document_symbols_cache: RelativePathCache[DocumentSymbols] = RelativePathCache(
             self.cache_dir / self.DOCUMENT_SYMBOL_CACHE_FILENAME,
             "document symbol cache",
             self._document_symbols_cache_version(),
             loader=self._cache_loader,
+            root_path=self.repository_root_path,
         )
 
         self.server_started = False
@@ -2229,6 +2231,7 @@ class SolidLanguageServer(ABC):
             If a directory is passed, all files within this directory will be considered.
         :return: A list of root symbols representing the top-level packages/modules in the project.
         """
+        all_relative_file_paths: set[str] | None = None
 
         # Helper function to recursively process directories
         def process_directory(abs_dir_path: str) -> list[ls_types.UnifiedSymbolInformation]:
@@ -2296,6 +2299,9 @@ class SolidLanguageServer(ABC):
                         child["parent"] = package_symbol
 
                 elif contained_dir_or_file_entry.is_file():
+                    if all_relative_file_paths is not None:
+                        all_relative_file_paths.add(contained_dir_or_file_rel_path)
+
                     with self._open_file_context(contained_dir_or_file_rel_path, open_in_ls=False) as file_data:
                         document_symbols = self.request_document_symbols(contained_dir_or_file_rel_path, file_data)
 
@@ -2340,9 +2346,15 @@ class SolidLanguageServer(ABC):
                 self.PathWorkspaceStatus.from_abs_resolved_path(Path(within_abs_path).resolve(), self).check_within_workspace_or_raise()
                 return process_directory(within_abs_path)
         else:
+            all_relative_file_paths = set()
             full_result = []
             for root in self.config.get_absolute_workspace_folders(self.repository_root_path):
                 full_result.extend(process_directory(root))
+
+            # prune cache entries based on the files that were actually discovered during the traversal
+            self._document_symbols_cache.prune_stale_entries(all_relative_file_paths)
+            self._raw_document_symbols_cache.prune_stale_entries(all_relative_file_paths)
+
             return full_result
 
     @staticmethod

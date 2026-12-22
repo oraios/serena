@@ -43,11 +43,19 @@ class RelativePathCache(typing.Generic[TValue]):
     the hash identifying the file content.
     """
 
-    def __init__(self, storage_file_path: Path, name: str, version: Any, loader: SafePickleLoader) -> None:
+    def __init__(self, storage_file_path: Path, name: str, version: Any, loader: SafePickleLoader, root_path: str) -> None:
+        """
+        :param storage_file_path: the location of the cache file on disk
+        :param name: the name of the cache (used for logging, use lower-case)
+        :param version: the version of the cache (used to invalidate old caches)
+        :param loader: the loader to use for safe unpickling of the cache
+        :param root_path: the repository root path which relative paths are relative to
+        """
         self._storage_file_path = storage_file_path
         self._name = name
         self._version = version
         self._loader = loader
+        self._root_path = root_path
         self._data: dict[str, tuple[str, TValue]] = {}
         self._is_modified = False
         is_windows = sys.platform == "win32"
@@ -112,3 +120,23 @@ class RelativePathCache(typing.Generic[TValue]):
         if stored_hash != file_hash:
             return None
         return value
+
+    def prune_stale_entries(self, valid_relative_paths: set[str]) -> None:
+        """
+        Removes entries from the cache that are not in the provided set of valid relative paths
+        and whose corresponding files do not exist on disk.
+        """
+        if self._apply_normalisation:
+            normalised_valid_paths = {self._normalise_relative_path(p) for p in valid_relative_paths}
+        else:
+            normalised_valid_paths = valid_relative_paths
+        potentially_stale_relative_paths = [key for key in self._data.keys() if key not in normalised_valid_paths]
+        num_removed_entries = 0
+        for relative_path in potentially_stale_relative_paths:
+            absolute_path = os.path.join(self._root_path, relative_path)
+            if not os.path.isfile(absolute_path):
+                del self._data[relative_path]
+                num_removed_entries += 1
+        if num_removed_entries > 0:
+            log.info("Removed %d stale entries from %s", num_removed_entries, self._name)
+            self._is_modified = True

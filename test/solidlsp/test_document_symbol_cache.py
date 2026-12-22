@@ -45,6 +45,36 @@ def test_document_symbol_cache_respects_build_context(
 
 
 @pytest.mark.msl
+def test_full_symbol_tree_prunes_only_deleted_files(tmp_path: Path) -> None:
+    """A full traversal evicts deleted files but preserves cached symbols outside the scanned folders."""
+    removed = tmp_path / "src" / "removed.mrc"
+    removed.parent.mkdir()
+    contents = "alias removed { echo -a removed }\n"
+    removed.write_text(contents, encoding="utf-8")
+    (tmp_path / "retained.mrc").write_text("alias retained { echo -a retained }\n", encoding="utf-8")
+
+    with start_ls_context(LanguageServerId.MSL, repo_path=str(tmp_path), workspace_folders=["src"]) as ls:
+        # persist both files before the deletion
+        assert document_symbol_names(ls, "src/removed.mrc") == ["removed"]
+        assert document_symbol_names(ls, "retained.mrc") == ["retained"]
+        ls.save_cache()
+
+        # save the result of a traversal with no new symbols
+        removed.unlink()
+        ls.request_full_symbol_tree()
+        ls.save_cache()
+
+    # restore identical contents so that only eviction can account for a cache miss
+    removed.write_text(contents, encoding="utf-8")
+    with start_ls_context(LanguageServerId.MSL, repo_path=str(tmp_path), workspace_folders=["src"]) as ls:
+        with patch.object(ls.server.send, "document_symbol", wraps=ls.server.send.document_symbol) as request:
+            assert document_symbol_names(ls, "retained.mrc") == ["retained"]
+            request.assert_not_called()
+            assert document_symbol_names(ls, "src/removed.mrc") == ["removed"]
+            request.assert_called()
+
+
+@pytest.mark.msl
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows accepts both path separators")
 def test_windows_path_separators_share_document_symbols(tmp_path: Path) -> None:
     """Changing path separators reuses symbols without reopening the document in the language server."""
