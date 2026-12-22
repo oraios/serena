@@ -1,5 +1,5 @@
 """
-End-to-end test for language server file synchronisation as a result of externally-made file changes.
+End-to-end tests for language server file synchronisation after Serena and external changes.
 
 Exercises all three ``FileChangeType`` branches against a real pyright backend:
 Created (new caller file), Changed (append a second caller), Deleted (remove the caller file).
@@ -9,12 +9,13 @@ Also covers a Roslyn-specific Created regression (test_new_csharp_file_is_folded
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
 from serena.agent import SerenaAgent
 from serena.project import Project
-from serena.tools import FindReferencingSymbolsTool, FindSymbolTool
+from serena.tools import CreateTextFileTool, FindReferencingSymbolsTool, FindSymbolTool
 from solidlsp.ls_config import LanguageServerId
 from test.conftest import agent_for_project_context, get_repo_path
 
@@ -72,6 +73,30 @@ class FileSystemSyncTestCase:
             references = ls.request_referencing_symbols(self._TARGET_FILE, start["line"], start["character"])
             return [ref.symbol["name"] for ref in references]
 
+    def run_serena_creation(self, tmp_path: Path, strategy: str) -> None:
+        # configure an isolated project before starting its language server
+        repo_root = tmp_path / "repo"
+        shutil.copytree(get_repo_path(LanguageServerId.PYTHON), repo_root, ignore=shutil.ignore_patterns(".serena"))
+        config_dir = repo_root / ".serena"
+        config_dir.mkdir()
+        (config_dir / "project.yml").write_text(
+            f"project_name: sync-test\nlanguage_servers: [python]\nls_file_system_sync_strategy: {strategy}\n", encoding="utf-8"
+        )
+
+        with agent_for_project_context(LanguageServerId.PYTHON, str(repo_root)) as agent:
+            project = agent.get_active_project_or_raise()
+            assert self._referencing_symbol_names(agent)
+
+            # a new caller must be visible to the warm server before any poll
+            tool = agent.get_tool(CreateTextFileTool)
+            tool.apply(relative_path=Path(self._CALLER_REL_PATH).as_posix(), content=self._caller_source(self._CALLER_ONE))
+            assert self._CALLER_ONE in self._referencing_symbol_names(agent)
+            assert project.ls_sync_file_system_changes() == 0, "creation was already reported by the tool"
+
+            # subsequent external changes are governed by the selected strategy
+            (repo_root / self._CALLER_REL_PATH).unlink()
+            assert project.ls_sync_file_system_changes() == (1 if strategy == "full" else 0)
+
     def run(self, tmp_path):
         # Work on an isolated copy so we can freely create/edit/delete files under the project root.
         repo_root = tmp_path / "repo"
@@ -113,6 +138,11 @@ class FileSystemSyncTestCase:
         # apply sync only if Serena's tool is not being used
         if not self._use_serena_tool:
             assert project.ls_sync_file_system_changes() == num_expected_events, f"expected {num_expected_events} {event_type} event(s)"
+
+
+@pytest.mark.parametrize("strategy", ["full", "none"])
+def test_create_text_file_updates_references_before_polling(tmp_path: Path, strategy: str) -> None:
+    FileSystemSyncTestCase(use_serena_tool=False).run_serena_creation(tmp_path, strategy)
 
 
 def test_find_referencing_symbol_tool_handles_sync_with_relative_path(tmp_path):

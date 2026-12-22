@@ -3,7 +3,6 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
-  - Fix: `create_text_file` now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
@@ -56,6 +55,11 @@ Status of the `main` branch. Changes prior to the next official version change w
   - `ext` facade:
     - Auto-register a project if a path is given and an  associated `project.yml` is present.
     - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
+  - `create_text_file`: 
+    - The tool now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) 
+      and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
+    - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
+      synchronisation is disabled for the LSP backend
 
 * Language Servers:
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
@@ -167,6 +171,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Language Servers:
   - Add VB.NET language server support (via the Roslyn-based `Microsoft.CodeAnalysis.LanguageServer`,
     also shared with the C# language server)
+  - Add `ls_file_system_sync_strategy` with `full` and `none` modes, allowing expensive pre-query
+    file-system scans to be disabled for checkouts without external changes and logging the synchronization duration (#2145).
   - Fix: the Intelephense settings `maxMemory` and `maxFileSize` had no effect, because they were passed
     as initialization options, which Intelephense does not read; `maxMemory` now limits the heap of the
     server process, and `maxFileSize` is passed as `intelephense.files.maxSize`

@@ -14,6 +14,7 @@ from serena.agent import SerenaAgent
 from serena.config.serena_config import (
     DEFAULT_PROJECT_SERENA_FOLDER_LOCATION,
     AgentInterface,
+    LanguageServerFileSystemSyncStrategy,
     ProjectConfig,
     RegisteredProject,
     SerenaConfig,
@@ -22,6 +23,7 @@ from serena.config.serena_config import (
 from serena.constants import PROJECT_TEMPLATE_FILE, SERENA_MANAGED_DIR_NAME
 from serena.language_backend import BuiltinLanguageBackend
 from serena.project import MemoryManager, Project
+from serena.util.yaml import load_yaml
 from solidlsp.ls_config import LanguageServerId
 from test.conftest import create_default_serena_config
 
@@ -164,6 +166,71 @@ class TestProjectConfig:
     def test_template_is_complete(self):
         _, is_complete = ProjectConfig._load_yaml_dict(PROJECT_TEMPLATE_FILE)
         assert is_complete, "Project template YAML is incomplete; all fields must be present (with descriptions)."
+
+
+class TestLanguageServerFileSystemSyncStrategy:
+    @staticmethod
+    def _project_config(strategy: str | None) -> ProjectConfig:
+        return ProjectConfig(
+            project_name="test",
+            language_servers=[LanguageServerId.PYTHON],
+            ls_file_system_sync_strategy=strategy,
+        )
+
+    def test_unset_strategy_uses_recommended_full_strategy(self):
+        config = SerenaConfig()
+
+        assert config.ls_file_system_sync_strategy is None
+        assert config.determine_ls_file_system_sync_strategy() == LanguageServerFileSystemSyncStrategy.FULL
+
+    def test_project_strategy_overrides_global_strategy(self):
+        config = SerenaConfig(ls_file_system_sync_strategy="none")
+        project_config = self._project_config("full")
+
+        assert config.determine_ls_file_system_sync_strategy(project_config) == LanguageServerFileSystemSyncStrategy.FULL
+
+    def test_project_without_strategy_uses_global_strategy(self):
+        config = SerenaConfig(ls_file_system_sync_strategy="none")
+
+        assert config.determine_ls_file_system_sync_strategy(self._project_config(None)) == LanguageServerFileSystemSyncStrategy.NONE
+
+    @pytest.fixture
+    def project_yml(self, tmp_path: Path) -> Path:
+        serena_dir = tmp_path / SERENA_MANAGED_DIR_NAME
+        serena_dir.mkdir()
+        path = serena_dir / "project.yml"
+        path.write_text("project_name: test\nlanguage_servers: [python]\n", encoding="utf-8")
+        return path
+
+    def test_project_strategy_roundtrips_through_yaml(self, tmp_path: Path, project_yml: Path) -> None:
+        self._project_config("none").save(str(project_yml))
+
+        assert load_yaml(str(project_yml))["ls_file_system_sync_strategy"] == "none"
+        assert ProjectConfig.load(tmp_path, SerenaConfig()).ls_file_system_sync_strategy == "none"
+
+    def test_invalid_project_strategy_warns_and_uses_global_strategy(self, tmp_path: Path, project_yml: Path, caplog) -> None:
+        with project_yml.open("a", encoding="utf-8") as file:
+            file.write("ls_file_system_sync_strategy: polling\n")
+
+        config = SerenaConfig(ls_file_system_sync_strategy="none")
+        project_config = ProjectConfig.load(tmp_path, config)
+        with caplog.at_level(logging.WARNING):
+            strategy = config.determine_ls_file_system_sync_strategy(project_config)
+
+        assert strategy == LanguageServerFileSystemSyncStrategy.NONE
+        assert any("ls_file_system_sync_strategy" in msg and "polling" in msg for msg in caplog.messages)
+
+    def test_project_local_strategy_remains_local_on_save(self, tmp_path: Path, project_yml: Path) -> None:
+        self._project_config("full").save(str(project_yml))
+        local_yml = project_yml.with_name("project.local.yml")
+        local_yml.write_text("ls_file_system_sync_strategy: none\n", encoding="utf-8")
+
+        config = ProjectConfig.load(tmp_path, SerenaConfig())
+        assert config.ls_file_system_sync_strategy == "none"
+        config.save(str(project_yml))
+
+        assert load_yaml(str(project_yml))["ls_file_system_sync_strategy"] == "full"
+        assert load_yaml(str(local_yml))["ls_file_system_sync_strategy"] == "none"
 
 
 class TestProjectConfigLanguageBackend:
@@ -659,6 +726,44 @@ class TestSerenaConfigLoadSave:
         self.master_config_path.write_text("projects:\n")
         config = SerenaConfig.from_config_file(generate_if_missing=False)
         assert config.projects == []
+
+    def test_file_system_sync_strategy_is_loaded_and_persisted(self):
+        self.master_config_path.write_text("projects: []\nls_file_system_sync_strategy: NONE\n")
+
+        config = SerenaConfig.from_config_file(generate_if_missing=False)
+
+        assert config.determine_ls_file_system_sync_strategy() == LanguageServerFileSystemSyncStrategy.NONE
+        assert SerenaConfig.from_config_file(generate_if_missing=False).ls_file_system_sync_strategy == "NONE"
+
+    @pytest.mark.parametrize("value", ["polling", "''", "false"])
+    def test_invalid_global_strategy_warns_and_uses_recommended_strategy(self, value, caplog):
+        self.master_config_path.write_text(f"projects: []\nls_file_system_sync_strategy: {value}\n")
+
+        config = SerenaConfig.from_config_file(generate_if_missing=False)
+        with caplog.at_level(logging.WARNING):
+            strategy = config.determine_ls_file_system_sync_strategy()
+
+        assert strategy == LanguageServerFileSystemSyncStrategy.FULL
+        assert any("ls_file_system_sync_strategy" in msg for msg in caplog.messages)
+
+    def test_unset_file_system_sync_strategy_is_loaded_and_persisted(self):
+        self.master_config_path.write_text("projects: []\nls_file_system_sync_strategy: null\n")
+
+        config = SerenaConfig.from_config_file(generate_if_missing=False)
+
+        assert config.ls_file_system_sync_strategy is None
+        assert config.determine_ls_file_system_sync_strategy() == LanguageServerFileSystemSyncStrategy.FULL
+        assert SerenaConfig.from_config_file(generate_if_missing=False).ls_file_system_sync_strategy is None
+
+    def test_missing_file_system_sync_strategy_is_migrated_to_unset(self):
+        self.master_config_path.write_text("projects: []\n")
+
+        config = SerenaConfig.from_config_file(generate_if_missing=False)
+        persisted_config = load_yaml(str(self.master_config_path))
+
+        assert config.determine_ls_file_system_sync_strategy() == LanguageServerFileSystemSyncStrategy.FULL
+        assert "ls_file_system_sync_strategy" in persisted_config
+        assert persisted_config["ls_file_system_sync_strategy"] is None
 
     @pytest.mark.parametrize("setting", ["", "auth_secret: null\n", 'auth_secret: ""\n'])
     def test_unset_auth_secret_is_generated_and_persisted(self, setting: str) -> None:
