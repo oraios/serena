@@ -22,15 +22,6 @@ OPENCODE_EXCLUDED_TOOLS = {
     "search_for_pattern",
 }
 
-PI_EXCLUDED_TOOLS = {
-    "create_text_file",
-    "read_file",
-    "execute_shell_command",
-    "replace_content",
-    "find_file",
-    "list_dir",
-}
-
 BUILTIN_RUNTIME_CONTEXT_NAMES = [
     name for name in SerenaAgentContext.list_registered_context_names(include_user_contexts=False) if name != "context.template"
 ]
@@ -75,15 +66,6 @@ def test_opencode_context_loads():
     assert context.single_project is True
     assert context.structured_tool_output is None
     assert set(context.excluded_tools) == OPENCODE_EXCLUDED_TOOLS
-
-
-def test_pi_context_loads():
-    context = SerenaAgentContext.from_name("pi")
-
-    assert context.name == "pi"
-    assert context.single_project is True
-    assert context.structured_tool_output is None
-    assert set(context.excluded_tools) == PI_EXCLUDED_TOOLS
 
 
 @pytest.mark.parametrize("context_name", BUILTIN_RUNTIME_CONTEXT_NAMES)
