@@ -5,15 +5,7 @@ description: Pi coding agent harness
 # define a prompt which will be included in the system prompt when agents are started in this context.
 # See: https://oraios.github.io/serena/02-usage/050_configuration.html#prompt-templates
 prompt: |
-  You are running inside Pi, a coding agent harness whose built-in tools (read, edit, write and shell) handle
-  filesystem operations, basic line-based edits and reads, and shell commands.
-  Don't attempt to use any excluded tools; instead, rely on Pi's built-in tools for those operations.
-
-  If Serena's tools can be used to achieve your task, you should prioritize them.
-  In particular, it is important that you avoid reading entire source code files unless it is strictly necessary!
-  Instead, for exploring and reading code in a token-efficient manner, use Serena's overview and symbolic search tools.
-  For non-code files or for reads where you don't know the symbol's name path, you can use the pattern search tool.
-  Use Serena's memory tools to persist project knowledge worth keeping across sessions.
+  You are running inside Pi, a coding agent harness with built-in tools for reading and editing files and running shell commands.
 
 # tools to be excluded in this context.
 # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
