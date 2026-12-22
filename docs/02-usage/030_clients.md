@@ -945,6 +945,27 @@ Start a new CLI or Desktop session in the repository and ask the agent to read S
 and find a symbol in your project using Serena. You can also check the server status with `opencode mcp list`
 from the repository.
 
+## Pi
+
+[Pi](https://pi.dev) supports local MCP servers over stdio. Use a Serena build that includes
+the `pi` context and make sure the `serena` executable is on your PATH.
+
+From your project directory, register Serena with Pi:
+
+```bash
+pi mcp add serena -- serena start-mcp-server --context=pi --project-from-cwd
+pi mcp list
+```
+
+This adds a user-level entry in `~/.pi/agent/mcp.json`. For a single trusted project,
+add `--local` before `serena` in the `pi mcp add` command to write to `.pi/mcp.json` instead.
+The `--project-from-cwd` flag tells Serena to activate the project in the session's working directory.
+
+Open Pi in the project and use `/mcp` to check the connection. To verify the setup,
+ask Pi to find a known symbol in your project using Serena.
+The `pi` context leaves basic file operations and shell commands to Pi's built-in tools.
+See the [Pi MCP documentation](https://docs.pi.dev/latest/mcp) for configuration and troubleshooting.
+
 ## Other Clients
 
 For other clients, follow the [general instructions](#clients-general-instructions) above to set up Serena as an MCP server.
@@ -961,22 +982,6 @@ There are many terminal-based coding assistants that support MCP servers, such a
 
 They generally benefit from the symbolic tools provided by Serena. You might want to customize some aspects of Serena
 by writing your own context, modes or prompts to adjust it to the client's respective internal capabilities (and your general workflow).
-
-For [Pi](https://pi.dev), a coding agent harness whose built-in tools handle filesystem operations, line-based edits and reads, and shell commands, use the built-in `pi` context instead of the `ide` context: it relies on Pi's built-in tools for those operations while retaining Serena's semantic code-navigation and memory tools. Register the Serena MCP server in Pi's user-level MCP configuration file, `~/.pi/agent/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "serena": {
-      "command": "serena",
-      "args": [
-        "start-mcp-server",
-        "--context=pi"
-      ]
-    }
-  }
-}
-```
 
 In most cases, the `ide` context is likely to be appropriate for such clients, i.e. add the arguments `--context ide` 
 in order to reduce tool duplication.
