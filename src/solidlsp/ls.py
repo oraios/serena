@@ -244,8 +244,9 @@ class SymbolBody(ToStringMixin):
     i.e. a core representation of only about 40 bytes per body.
     """
 
-    def __init__(self, lines: list[str], start_line: int, start_col: int, end_line: int, end_col: int) -> None:
+    def __init__(self, lines: list[str], symbol: UnifiedSymbolInformation) -> None:
         self._lines = lines
+        start_line, start_col, end_line, end_col = self._coordinates_from_symbol(symbol)
         self._start_line = start_line
         self._start_col = start_col
         self._end_line = end_line
@@ -253,6 +254,30 @@ class SymbolBody(ToStringMixin):
 
     def _tostring_excludes(self) -> list[str]:
         return ["_lines"]
+
+    @staticmethod
+    def _coordinates_from_symbol(symbol: UnifiedSymbolInformation) -> tuple[int, int, int, int]:
+        if "location" not in symbol:
+            raise ValueError("Symbol does not have a location; cannot extract coordinates")
+        start_line = symbol["location"]["range"]["start"]["line"]
+        end_line = symbol["location"]["range"]["end"]["line"]
+        start_col = symbol["location"]["range"]["start"]["character"]
+        end_col = symbol["location"]["range"]["end"]["character"]
+        return start_line, start_col, end_line, end_col
+
+    def update_coordinates(self, symbol: UnifiedSymbolInformation) -> None:
+        """
+        Updates the coordinates of the symbol body based on changed symbol information.
+        This method is designed to be called *only* during high-level symbol creation,
+        i.e. during (an override of) `_build_document_symbols_from_raw_symbols`.
+
+        :param symbol: the updated symbol information with updated location.
+        """
+        start_line, start_col, end_line, end_col = self._coordinates_from_symbol(symbol)
+        self._start_line = start_line
+        self._start_col = start_col
+        self._end_line = end_line
+        self._end_col = end_col
 
     def get_text(self) -> str:
         end_line = self._end_line
@@ -305,13 +330,7 @@ class SymbolBodyFactory:
         existing_body = symbol.get("body", None)
         if existing_body and isinstance(existing_body, SymbolBody):
             return existing_body
-
-        assert "location" in symbol
-        start_line = symbol["location"]["range"]["start"]["line"]
-        end_line = symbol["location"]["range"]["end"]["line"]
-        start_col = symbol["location"]["range"]["start"]["character"]
-        end_col = symbol["location"]["range"]["end"]["character"]
-        return SymbolBody(self._lines, start_line, start_col, end_line, end_col)
+        return SymbolBody(self._lines, symbol)
 
 
 class DocumentSymbols:

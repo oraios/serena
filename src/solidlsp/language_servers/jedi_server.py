@@ -15,7 +15,7 @@ from typing import cast
 from overrides import override
 
 from solidlsp import ls_types
-from solidlsp.ls import DocumentSymbols, LSPFileBuffer, SolidLanguageServer, SymbolBodyFactory
+from solidlsp.ls import DocumentSymbols, LSPFileBuffer, SolidLanguageServer
 from solidlsp.ls_config import LanguageServerConfig
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
 from solidlsp.settings import SolidLSPSettings
@@ -61,7 +61,6 @@ class JediServer(SolidLanguageServer):
         if not decorator_starts:
             return document_symbols
 
-        body_factory = SymbolBodyFactory(file_buffer)
         for symbol in document_symbols.iter_symbols():
             name_start = symbol["selectionRange"]["start"]
             decorator_start = decorator_starts.get((name_start["line"], name_start["character"]))
@@ -75,9 +74,8 @@ class JediServer(SolidLanguageServer):
             symbol["location"] = cast(ls_types.Location, {**location, "range": extended_range})
             if "range" in symbol:
                 symbol["range"] = extended_range
-            # the body holds the coordinates it was created with
-            symbol.pop("body", None)
-            symbol["body"] = body_factory.create_symbol_body(symbol)
+            # update the symbol body to reflect the new range
+            symbol["body"].update_coordinates(symbol)
         return document_symbols
 
     @staticmethod
