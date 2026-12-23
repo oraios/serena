@@ -198,6 +198,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     checks and avoiding repeated ancestor-directory checks for files.
   - Add `typescript_tsgo`, which uses the native language server of TypeScript 7 (`tsc --lsp`) and installs
     the `typescript` package automatically (#1402)
+  - Fix: Svelte and Astro companion TypeScript indexing now respects project ignore patterns and ignored
+    directory names (as Vue does since #2125), so ignored build output such as a `svelte-package` `dist/`
+    folder is no longer opened and pinned on the companion TS server
 
 # v2.0.0 (2026-10-13)
 
