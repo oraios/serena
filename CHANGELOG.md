@@ -211,6 +211,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Contributions require acceptance of the new Contributor License Agreement (`CLA.md`), enforced via CLA assistant;
     see `CONTRIBUTING.md`
 * Tools:
+  - Fix: avoid a repeated client-info error on MCP tool calls by reading the SDK's current client metadata field (#2377).
   - `find_implementations` on a class or interface for which the server reports no implementations now returns
     its direct subtypes from the server's type hierarchy (`textDocument/prepareTypeHierarchy` +
     `typeHierarchy/subtypes`), instead of `[]` — pyright and pyrefly answer `textDocument/implementation` for
