@@ -58,6 +58,22 @@ Some of the settings it contains can, however, be *extended* or *overridden* in 
 For detailed information on the parameters and possible settings, see the
 [template file](https://github.com/oraios/serena/blob/main/src/serena/resources/serena_config.template.yml).
 
+(ls-file-system-sync)=
+#### Notifying Language Servers of File Changes
+
+With the LSP backend, Serena normally scans the project's source files before symbolic operations and notifies
+the language server of changes made outside Serena. This keeps the server's index up to date after edits by
+another editor or agent, Git operations, and build steps.
+
+You can set `ls_file_system_sync_strategy` globally in `serena_config.yml` or per project in `project.yml` or
+the untracked `project.local.yml`. The project setting takes precedence over the global setting. Serena logs a
+warning for an invalid value and treats it as unset. If neither setting provides a valid strategy, Serena uses
+the recommended strategy, currently `full`.
+
+If files in your checkout only change through Serena, you can set the strategy to `none` to skip the scan.
+With this setting, the language server may return stale results after external changes until you restart
+or refresh it.
+
 (agent-interfaces)=
 #### Agent Interfaces
 

@@ -586,6 +586,9 @@ class LanguageServerSymbolRetriever:
         self._ls_manager: LanguageServerManager = project.get_language_server_manager_or_raise()
         self.project = project
 
+    def get_ls_manager(self) -> LanguageServerManager:
+        return self._ls_manager
+
     def _request_info(self, relative_file_path: str, line: int, column: int, file_buffer: LSPFileBuffer | None = None) -> str | None:
         """Retrieves information (in a sanitized format) about the symbol at the desired location,
         typically containing the docstring and signature.
