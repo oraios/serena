@@ -61,7 +61,7 @@ from solidlsp.lsp_protocol_handler.server import (
     StringDict,
 )
 from solidlsp.settings import SolidLSPSettings
-from solidlsp.util.cache import load_cache, save_cache
+from solidlsp.util.cache import RelativePathCache
 from solidlsp.util.pickle_util import SafePickleLoader
 
 RawDocumentSymbol = Union[DocumentSymbol, SymbolInformation]
@@ -561,6 +561,7 @@ class SolidLanguageServer(ABC):
         log.debug(f"Custom config (LS-specific settings) for {ls_id}: {self._custom_settings}")
         self._encoding = config.encoding
         self.repository_root_path: str = repository_root_path
+        self._ls_specific_raw_document_symbols_cache_version = cache_version_raw_document_symbols
 
         log.debug(
             f"Creating language server instance for {repository_root_path=} with {language_id=} and process launch info: {process_launch_info}"
@@ -588,17 +589,20 @@ class SolidLanguageServer(ABC):
         # initialise symbol caches
         self.cache_dir = Path(self._solidlsp_settings.project_data_path) / self.CACHE_FOLDER_NAME / self.ls_id.get_key()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        # * raw document symbols cache
-        self._ls_specific_raw_document_symbols_cache_version = cache_version_raw_document_symbols
-        self._raw_document_symbols_cache: dict[str, tuple[str, list[DocumentSymbol] | list[SymbolInformation] | None]] = {}
-        """maps relative file paths to a tuple of (file_content_hash, raw_root_symbols)"""
-        self._raw_document_symbols_cache_is_modified: bool = False
-        self._load_raw_document_symbols_cache()
-        # * high-level document symbols cache
-        self._document_symbols_cache: dict[str, tuple[str, DocumentSymbols]] = {}
-        """maps relative file paths to a tuple of (file_content_hash, document_symbols)"""
-        self._document_symbols_cache_is_modified: bool = False
-        self._load_document_symbols_cache()
+        self._raw_document_symbols_cache: RelativePathCache[list[DocumentSymbol] | list[SymbolInformation] | None] = RelativePathCache(
+            self.cache_dir / self.RAW_DOCUMENT_SYMBOL_CACHE_FILENAME,
+            "raw document symbol cache",
+            self._raw_document_symbols_cache_version(),
+            loader=self._cache_loader,
+            root_path=self.repository_root_path,
+        )
+        self._document_symbols_cache: RelativePathCache[DocumentSymbols] = RelativePathCache(
+            self.cache_dir / self.DOCUMENT_SYMBOL_CACHE_FILENAME,
+            "document symbol cache",
+            self._document_symbols_cache_version(),
+            loader=self._cache_loader,
+            root_path=self.repository_root_path,
+        )
 
         self.server_started = False
         if config.trace_lsp_communication:
@@ -2009,28 +2013,10 @@ class SolidLanguageServer(ABC):
         :param file_data: the file data buffer, if already opened. If None, the file will be opened in this method.
         :return: the list of root symbols in the file
         """
-
-        def get_cached_raw_document_symbols(cache_key: str, fd: LSPFileBuffer) -> list[SymbolInformation] | list[DocumentSymbol] | None:
-            file_hash_and_result = self._raw_document_symbols_cache.get(cache_key)
-            if file_hash_and_result is None:
-                log.debug("No cache hit for raw document symbols in %s", relative_file_path)
-                log.debug("perf: raw_document_symbols_cache MISS path=%s", relative_file_path)
-                return None
-
-            file_hash, result = file_hash_and_result
-            if file_hash == fd.content_hash:
-                log.debug("Returning cached raw document symbols for %s", relative_file_path)
-                log.debug("perf: raw_document_symbols_cache HIT path=%s", relative_file_path)
-                return result
-
-            log.debug("Document content for %s has changed (raw symbol cache is not up-to-date)", relative_file_path)
-            log.debug("perf: raw_document_symbols_cache STALE path=%s", relative_file_path)
-            return None
-
         with self._open_file_context(relative_file_path, file_buffer=file_data, open_in_ls=False) as fd:
             # check for cached result
-            cache_key = relative_file_path
-            response = get_cached_raw_document_symbols(cache_key, fd)
+            content_hash = fd.content_hash
+            response = self._raw_document_symbols_cache.get_value(relative_file_path, content_hash)
             if response is not None:
                 return response
 
@@ -2041,8 +2027,7 @@ class SolidLanguageServer(ABC):
             # has not yet finished indexing or building the project (e.g. Lean 4 before `lake build`),
             # and caching it would permanently serve stale data even after the project is ready.
             if response:
-                self._raw_document_symbols_cache[cache_key] = (fd.content_hash, response)
-                self._raw_document_symbols_cache_is_modified = True
+                self._raw_document_symbols_cache.put(relative_file_path, content_hash, response)
 
             return response
 
@@ -2108,27 +2093,17 @@ class SolidLanguageServer(ABC):
         """
         with self._open_file_context(relative_file_path, file_buffer, open_in_ls=False) as file_data:
             # check if the desired result is cached
-            cache_key = relative_file_path
-            file_hash_and_result = self._document_symbols_cache.get(cache_key)
-            if file_hash_and_result is None:
-                log.debug("No cache hit for document symbols in %s", relative_file_path)
-            else:
-                file_hash, document_symbols = file_hash_and_result
-                if file_hash == file_data.content_hash:
-                    log.debug("Returning cached document symbols for %s (hash=%s)", relative_file_path, file_hash)
-                    return document_symbols
-
-                log.debug("Cached document symbol content for %s has changed (old hash=%s)", relative_file_path, file_hash)
+            content_hash = file_data.content_hash
+            document_symbols = self._document_symbols_cache.get_value(relative_file_path, content_hash)
+            if document_symbols is not None:
+                return document_symbols
 
             # no cached result: get the raw root symbols from the language server
             document_symbols = self._build_document_symbols_from_raw_symbols(relative_file_path, file_buffer=file_data)
 
             # update cache (only cache non-empty results to avoid permanently caching unindexed responses)
-            content_hash = file_data.content_hash
             if document_symbols.root_symbols:
-                log.debug("Updating cached document symbols for %s (hash=%s)", relative_file_path, content_hash)
-                self._document_symbols_cache[cache_key] = (content_hash, document_symbols)
-                self._document_symbols_cache_is_modified = True
+                self._document_symbols_cache.put(relative_file_path, content_hash, document_symbols)
 
             return document_symbols
 
@@ -2256,6 +2231,7 @@ class SolidLanguageServer(ABC):
             If a directory is passed, all files within this directory will be considered.
         :return: A list of root symbols representing the top-level packages/modules in the project.
         """
+        all_relative_file_paths: set[str] | None = None
 
         # Helper function to recursively process directories
         def process_directory(abs_dir_path: str) -> list[ls_types.UnifiedSymbolInformation]:
@@ -2323,6 +2299,9 @@ class SolidLanguageServer(ABC):
                         child["parent"] = package_symbol
 
                 elif contained_dir_or_file_entry.is_file():
+                    if all_relative_file_paths is not None:
+                        all_relative_file_paths.add(contained_dir_or_file_rel_path)
+
                     with self._open_file_context(contained_dir_or_file_rel_path, open_in_ls=False) as file_data:
                         document_symbols = self.request_document_symbols(contained_dir_or_file_rel_path, file_data)
 
@@ -2367,9 +2346,15 @@ class SolidLanguageServer(ABC):
                 self.PathWorkspaceStatus.from_abs_resolved_path(Path(within_abs_path).resolve(), self).check_within_workspace_or_raise()
                 return process_directory(within_abs_path)
         else:
+            all_relative_file_paths = set()
             full_result = []
             for root in self.config.get_absolute_workspace_folders(self.repository_root_path):
                 full_result.extend(process_directory(root))
+
+            # prune cache entries based on the files that were actually discovered during the traversal
+            self._document_symbols_cache.prune_stale_entries(all_relative_file_paths)
+            self._raw_document_symbols_cache.prune_stale_entries(all_relative_file_paths)
+
             return full_result
 
     @staticmethod
@@ -3146,24 +3131,6 @@ class SolidLanguageServer(ABC):
         version.append(self._raw_document_symbols_cache_version())
         return tuple(version)
 
-    def _save_raw_document_symbols_cache(self) -> None:
-        cache_file = self.cache_dir / self.RAW_DOCUMENT_SYMBOL_CACHE_FILENAME
-
-        if not self._raw_document_symbols_cache_is_modified:
-            log.debug("No changes to raw document symbols cache, skipping save")
-            return
-
-        log.info("Saving updated raw document symbols cache to %s", cache_file)
-        try:
-            save_cache(str(cache_file), self._raw_document_symbols_cache_version(), self._raw_document_symbols_cache)
-            self._raw_document_symbols_cache_is_modified = False
-        except Exception as e:
-            log.error(
-                "Failed to save raw document symbols cache to %s: %s. Note: this may have resulted in a corrupted cache file.",
-                cache_file,
-                e,
-            )
-
     def _raw_document_symbols_cache_fingerprint(self) -> Hashable | None:
         """
         Returns a fingerprint of any language server-specific aspects that result in changes
@@ -3194,61 +3161,9 @@ class SolidLanguageServer(ABC):
             return (*base_version, fingerprint)
         return base_version
 
-    def _load_raw_document_symbols_cache(self) -> None:
-        cache_file = self.cache_dir / self.RAW_DOCUMENT_SYMBOL_CACHE_FILENAME
-        if cache_file.exists():
-            log.info("Loading document symbols cache from %s", cache_file)
-            try:
-                saved_cache = load_cache(str(cache_file), self._raw_document_symbols_cache_version(), loader=self._cache_loader)
-                if saved_cache is not None:
-                    self._raw_document_symbols_cache = saved_cache
-                    log.info(f"Loaded {len(self._raw_document_symbols_cache)} entries from raw document symbols cache.")
-            except Exception as e:
-                # cache can become corrupt, so just skip loading it
-                log.warning(
-                    "Failed to load raw document symbols cache from %s (%s); Ignoring cache.",
-                    cache_file,
-                    e,
-                )
-
-    def _save_document_symbols_cache(self) -> None:
-        cache_file = self.cache_dir / self.DOCUMENT_SYMBOL_CACHE_FILENAME
-
-        if not self._document_symbols_cache_is_modified:
-            log.debug("No changes to document symbols cache, skipping save")
-            return
-
-        log.info("Saving updated document symbols cache to %s", cache_file)
-        try:
-            save_cache(str(cache_file), self._document_symbols_cache_version(), self._document_symbols_cache)
-            self._document_symbols_cache_is_modified = False
-        except Exception as e:
-            log.error(
-                "Failed to save document symbols cache to %s: %s. Note: this may have resulted in a corrupted cache file.",
-                cache_file,
-                e,
-            )
-
-    def _load_document_symbols_cache(self) -> None:
-        cache_file = self.cache_dir / self.DOCUMENT_SYMBOL_CACHE_FILENAME
-        if cache_file.exists():
-            log.info("Loading document symbols cache from %s", cache_file)
-            try:
-                saved_cache = load_cache(str(cache_file), self._document_symbols_cache_version(), loader=self._cache_loader)
-                if saved_cache is not None:
-                    self._document_symbols_cache = saved_cache
-                    log.info(f"Loaded {len(self._document_symbols_cache)} entries from document symbols cache.")
-            except Exception as e:
-                # cache can become corrupt, so just skip loading it
-                log.warning(
-                    "Failed to load document symbols cache from %s (%s); Ignoring cache.",
-                    cache_file,
-                    e,
-                )
-
     def save_cache(self) -> None:
-        self._save_raw_document_symbols_cache()
-        self._save_document_symbols_cache()
+        self._raw_document_symbols_cache.save()
+        self._document_symbols_cache.save()
 
     def request_workspace_symbol(self, query: str) -> list[ls_types.UnifiedSymbolInformation] | None:
         """
