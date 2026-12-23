@@ -48,6 +48,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     (e.g. `sh -c 'echo a; echo b'` ran only `sh -c echo`). A command given as separate arguments is now
     passed through as-is via `exec`; a command given as one string (as in `compose.yaml`) is still split (#2346)
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
+  - Fix: the MCP server no longer sends the connection prompt (which commands the client to call
+    `initial_instructions`) when that tool is not exposed, e.g. via `fixed_tools` or `excluded_tools` (#2380)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh

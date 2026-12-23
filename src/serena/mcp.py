@@ -32,6 +32,7 @@ from serena.config.serena_config import AgentInterface, ModeSelectionDefinition,
 from serena.constants import DEFAULT_CONTEXT, SERENA_LOG_FORMAT
 from serena.language_backend import LanguageBackend
 from serena.tools import Tool, ToolCallError
+from serena.tools.workflow_tools import InitialInstructionsTool
 from serena.util.exception import show_fatal_exception_safe
 from serena.util.logging import MemoryLogHandler
 
@@ -464,4 +465,11 @@ class SerenaMCPFactory:
 
     def _get_initial_instructions(self) -> str:
         assert self.agent is not None
+        if not any(isinstance(tool, InitialInstructionsTool) for tool in self.agent.get_exposed_tool_instances()):
+            # The connection prompt commands the client's model to call `initial_instructions`;
+            # don't send it when the tool is not exposed (e.g. via `fixed_tools` or `excluded_tools`),
+            # since clients that forward the server instructions verbatim would otherwise instruct
+            # their model to invoke a tool that does not exist, leading to repeated tool call errors.
+            log.debug("Not sending the connection prompt because the initial_instructions tool is not exposed")
+            return ""
         return self.agent.create_connection_prompt()
