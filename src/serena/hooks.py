@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from io import TextIOWrapper
 from pathlib import Path
 from typing import Literal, Self
 
@@ -37,7 +38,12 @@ class HookClient(Enum):
 
 class Hook(ABC):
     def __init__(self, client: HookClient):
-        raw = sys.stdin.read()
+        stdin = sys.stdin
+        if isinstance(stdin, TextIOWrapper):
+            # hook payloads are JSON, which clients serialize as UTF-8; decode stdin as UTF-8
+            # regardless of the platform locale so non-ASCII input is not mis-decoded
+            stdin.reconfigure(encoding="utf-8")
+        raw = stdin.read()
         input_data = json.loads(raw, strict=False)
         self._input_data = input_data
         self._client = client
