@@ -133,6 +133,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
   - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
     nested classes and a large template made all subsequent symbol requests hang until the tool timeout
+  - Fix: line-level edits (`delete_lines`, `replace_lines`, `insert_at_line`) now reject negative line indices instead of silently targeting the start of the file.
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
