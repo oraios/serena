@@ -945,6 +945,27 @@ Start a new CLI or Desktop session in the repository and ask the agent to read S
 and find a symbol in your project using Serena. You can also check the server status with `opencode mcp list`
 from the repository.
 
+## Pi
+
+[Pi](https://pi.dev) supports local MCP servers over stdio. Use a Serena build that includes
+the `pi` context and make sure the `serena` executable is on your PATH.
+
+From your project directory, register Serena with Pi:
+
+```bash
+pi mcp add serena -- serena start-mcp-server --context=pi --project-from-cwd
+pi mcp list
+```
+
+This adds a user-level entry in `~/.pi/agent/mcp.json`. For a single trusted project,
+add `--local` before `serena` in the `pi mcp add` command to write to `.pi/mcp.json` instead.
+The `--project-from-cwd` flag tells Serena to activate the project in the session's working directory.
+
+Open Pi in the project and use `/mcp` to check the connection. To verify the setup,
+ask Pi to find a known symbol in your project using Serena.
+The `pi` context leaves basic file operations and shell commands to Pi's built-in tools.
+See the [Pi MCP documentation](https://docs.pi.dev/latest/mcp) for configuration and troubleshooting.
+
 ## Other Clients
 
 For other clients, follow the [general instructions](#clients-general-instructions) above to set up Serena as an MCP server.
