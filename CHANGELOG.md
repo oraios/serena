@@ -75,6 +75,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
+  - Fix: Vue reference searches no longer count declarations as usages, allowing `safe_delete_symbol`
+    to delete unused symbols (#2219)
   - Fix: Nix `replace_symbol_body` deleted a binding's trailing semicolon. The symbol range was extended to
     include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
     shown removed it, and the tool still returned `OK`. Expressions that merely end before a binding's `;`
