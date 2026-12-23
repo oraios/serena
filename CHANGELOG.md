@@ -48,6 +48,10 @@ Status of the `main` branch. Changes prior to the next official version change w
     (e.g. `sh -c 'echo a; echo b'` ran only `sh -c echo`). A command given as separate arguments is now
     passed through as-is via `exec`; a command given as one string (as in `compose.yaml`) is still split (#2346)
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
+  - Fix: a broken directory junction on Windows (e.g. a linked `node_modules` whose target was removed), a directory
+    deleted during project activation, or an invalid pattern in a `.gitignore` file (e.g. `bin\`) made the symbol,
+    search and editing tools fail for the entire project. They are now skipped (#1435)
+  - Fix: the first pattern of a `.gitignore` file saved with a UTF-8 byte order mark was not applied
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
