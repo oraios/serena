@@ -20,6 +20,7 @@ from serena.config.context_mode import SerenaAgentContext
 from serena.mcp import SerenaMCPFactory
 from serena.repl.repl import SerenaRepl
 from serena.tools.tools_base import ToolMarkerDoesNotRequireActiveProject
+from serena.tools.workflow_tools import InitialInstructionsTool
 
 make_tool = SerenaMCPFactory.make_mcp_tool
 
@@ -407,3 +408,23 @@ def test_client_metadata_without_client_preserves_previous_value(
     assert result == "unchanged"
     assert client_metadata_tool.get_last_tool_call_client_str() == "previous-client 1"
     assert not any("Failed to get client info" in record.message for record in caplog.records)
+
+
+def test_connection_prompt_omitted_when_initial_instructions_not_exposed() -> None:
+    """
+    The connection prompt commands the client's model to call `initial_instructions`.
+    It must not be sent as the MCP server instructions when that tool is not exposed
+    (e.g. via `fixed_tools` or `excluded_tools`), since clients that forward the server
+    instructions verbatim would otherwise instruct their model to invoke a tool that
+    does not exist.
+    """
+    agent = MagicMock()
+    agent.create_connection_prompt.return_value = "CRITICAL: call the initial_instructions tool"
+    factory = SerenaMCPFactory(transport="stdio")
+    factory.agent = agent
+
+    agent.get_exposed_tool_instances.return_value = []
+    assert factory._get_initial_instructions() == ""
+
+    agent.get_exposed_tool_instances.return_value = [InitialInstructionsTool(agent)]
+    assert factory._get_initial_instructions() == "CRITICAL: call the initial_instructions tool"
