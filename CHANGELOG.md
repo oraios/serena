@@ -65,6 +65,8 @@ Status of the `main` branch. Changes prior to the next official version change w
       synchronisation is disabled for the LSP backend
 
 * Language Servers:
+  - Bump the bundled Pyrefly language server to 1.5.3 from 1.2.0. Renaming a file now also rewrites relative imports
+    of that file (fixed in Pyrefly v1.3.0).
   - Fix: project-wide symbol searches now remove cached symbols for deleted files, preventing
     removed worktrees from leaving stale entries in the caches across sessions (#2320)
   - Fix: on Windows, switching between forward slashes and backslashes in a file path no longer creates
