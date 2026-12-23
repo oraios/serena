@@ -139,6 +139,10 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: `serena-hooks activate` prompted agents to call `activate_project` even when the server
     was already serving a single project and did not offer the tool (#2344)
 
+* Hooks:
+  - Fix: `remind` counted a search program which only filters the output of another command, such as
+    `grep` in `python script.py | grep error`, as a code search (#2269)
+
 * Dashboard:
   - Show REPL function usage below tool usage when using the REPL interface, including facade methods
     and `info`, `vars`, `clear`, and `overview`, with separately normalized bar charts.
