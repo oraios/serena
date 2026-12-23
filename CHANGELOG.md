@@ -3,7 +3,6 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
-  - Fix: `create_text_file` now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
@@ -45,6 +44,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     language servers are stopped or restarted
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
+  - Fix: the Docker image entrypoint passed the container command unquoted, so arguments were word-split
+    (e.g. `sh -c 'echo a; echo b'` ran only `sh -c echo`). A command given as separate arguments is now
+    passed through as-is via `exec`; a command given as one string (as in `compose.yaml`) is still split (#2346)
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
@@ -56,8 +58,20 @@ Status of the `main` branch. Changes prior to the next official version change w
   - `ext` facade:
     - Auto-register a project if a path is given and an  associated `project.yml` is present.
     - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
+  - `create_text_file`: 
+    - The tool now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) 
+      and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
+    - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
+      synchronisation is disabled for the LSP backend
 
 * Language Servers:
+  - Fix: project-wide symbol searches now remove cached symbols for deleted files, preventing
+    removed worktrees from leaving stale entries in the caches across sessions (#2320)
+  - Fix: on Windows, switching between forward slashes and backslashes in a file path no longer creates
+    duplicate symbol cache entries or reopens the file to request the same symbols again (#2337)
+  - Fix: with `python_jedi`, the range of a decorated function or class started at the `def`/`class` line,
+    so `insert_before_symbol` inserted content between the decorators and the definition (moving the
+    decorators onto the inserted code). The range now starts at the first decorator, as with pyright (#2353)
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
@@ -167,6 +181,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Language Servers:
   - Add VB.NET language server support (via the Roslyn-based `Microsoft.CodeAnalysis.LanguageServer`,
     also shared with the C# language server)
+  - Add `ls_file_system_sync_strategy` with `full` and `none` modes, allowing expensive pre-query
+    file-system scans to be disabled for checkouts without external changes and logging the synchronization duration (#2145).
   - Fix: the Intelephense settings `maxMemory` and `maxFileSize` had no effect, because they were passed
     as initialization options, which Intelephense does not read; `maxMemory` now limits the heap of the
     server process, and `maxFileSize` is passed as `intelephense.files.maxSize`

@@ -91,6 +91,7 @@ class Project(ToStringMixin):
 
         # resolve line ending (project -> global)
         self.line_ending = project_config.line_ending or serena_config.line_ending
+        self.ls_file_system_sync_strategy = serena_config.determine_ls_file_system_sync_strategy(project_config)
 
         self.language_server_manager: LanguageServerManager | None = None
         self._language_server_manager_init_error: Exception | None = None
@@ -468,6 +469,23 @@ class Project(ToStringMixin):
         if require_not_ignored:
             if self.is_ignored_path(relative_path):
                 raise ValueError(f"Path {relative_path} is ignored")
+
+    def normalise_relative_path(self, relative_path: str) -> str:
+        """
+        Normalises the given relative path to the project root, collapsing any ".." or "." segments
+        and standardising the path separators.
+
+        Raises a ValueError if the path is outside the project root.
+
+        :param relative_path: the path to normalise, relative to the project root
+        :return: the normalised path, relative to the project root
+        """
+        abs_path = os.path.join(self.project_root, relative_path)
+        if not self.is_path_in_project(abs_path):
+            raise ValueError(f"{relative_path=} points outside the project root ({self.project_root})")
+
+        # collapse any ".." or "." segments (purely lexically)
+        return os.path.relpath(os.path.normpath(abs_path), start=self.project_root)
 
     class ProjectFile(ToStringMixin):
         def __init__(self, dir_entry: os.DirEntry, rel_path: str):
