@@ -159,6 +159,7 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             None,
             "typescript",
             solidlsp_settings,
+            cache_version_raw_document_symbols=2,
         )
         self.server_ready = threading.Event()
         self.initialize_searcher_command_available = threading.Event()
@@ -371,13 +372,20 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             return [core_path, "--stdio"]
 
     def _get_language_id_for_file(self, relative_file_path: str) -> str:
+        ext = os.path.splitext(relative_file_path)[1].lower()
+
         # JSX is parsed as TS without this, which silently truncates symbol
         # ranges at the first multi-line JSX expression.
-        if relative_file_path.endswith(".tsx"):
+        if ext == ".tsx":
             return "typescriptreact"
-        if relative_file_path.endswith(".jsx"):
+        if ext == ".jsx":
             return "javascriptreact"
-        return self.language_id
+
+        # tsserver does not recognise CommonJS exports and property assignments as declarations
+        # in a file that is opened as TypeScript.
+        if ext in (".js", ".mjs", ".cjs"):
+            return "javascript"
+        return "typescript"
 
     def _get_pinned_tsdk_path(self) -> str:
         """
