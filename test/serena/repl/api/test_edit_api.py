@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from serena.agent import SerenaAgent
 from serena.analytics import ReplFacadeMethodUsageStats
 from serena.code_editor import CodeEditor
 from serena.config.serena_config import SerenaConfig
@@ -22,18 +23,15 @@ from solidlsp.ls_utils import TextUtils
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Project:
-    (tmp_path / "a.py").write_text("x = foo(1)\ny = foo(2)\n", encoding="utf-8")
-    (tmp_path / "b.py").write_text("z = foo(3)\n", encoding="utf-8")
-    return Project.load(str(tmp_path), serena_config=SerenaConfig(gui_log_window=False, web_dashboard=False))
+def api(file_editing_agent: SerenaAgent) -> EditApi:
+    return EditApi(file_editing_agent)
 
 
 @pytest.fixture
-def api(project: Project) -> EditApi:
-    agent = MagicMock()
-    agent.get_active_project_or_raise.return_value = project
-    agent.serena_config.default_max_tool_answer_chars = 10000
-    return EditApi(agent)
+def preview_api(api: EditApi, tmp_path: Path) -> EditApi:
+    (tmp_path / "a.py").write_text("x = foo(1)\ny = foo(2)\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("z = foo(3)\n", encoding="utf-8")
+    return api
 
 
 def test_facade_exposes_editing_operations(api: EditApi) -> None:
@@ -54,8 +52,8 @@ def test_facade_exposes_editing_operations(api: EditApi) -> None:
     assert all(facade.get_method(name).info.can_edit for name in default_methods | optional_methods)
 
 
-def test_replace_in_files_dry_run_returns_inspectable_preview(api: EditApi, project: Project) -> None:
-    preview = api.replace_in_files("foo", "bar", mode="literal", dry_run=True)
+def test_replace_in_files_dry_run_returns_inspectable_preview(preview_api: EditApi, tmp_path: Path) -> None:
+    preview = preview_api.replace_in_files("foo", "bar", mode="literal", dry_run=True)
     assert isinstance(preview, ReplacementPreview)
 
     # the occurrences are accessible from code
@@ -67,13 +65,92 @@ def test_replace_in_files_dry_run_returns_inspectable_preview(api: EditApi, proj
     rendered = preview.represent()
     assert "DRY RUN" in rendered
     assert all(o.occurrence_id in rendered for o in preview.occurrences)
-    assert (Path(project.project_root) / "a.py").read_text(encoding="utf-8") == "x = foo(1)\ny = foo(2)\n"
+    assert (tmp_path / "a.py").read_text(encoding="utf-8") == "x = foo(1)\ny = foo(2)\n"
 
 
-def test_replace_in_files_guard_failure_includes_preview(api: EditApi) -> None:
+def test_replace_in_files_guard_failure_includes_preview(preview_api: EditApi) -> None:
     with pytest.raises(ValueError, match="expected_count=1") as exc_info:
-        api.replace_in_files("foo", "bar", mode="literal", expected_count=1)
+        preview_api.replace_in_files("foo", "bar", mode="literal", expected_count=1)
     assert "b.py" in str(exc_info.value)  # the listing of prospective changes is included
+
+
+def test_replace_lines_replaces_the_range(api: EditApi, tmp_path: Path) -> None:
+    source = tmp_path / "a.py"
+    source.write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
+
+    assert api.replace_lines("a.py", start_line=1, end_line=2, content="TWO\nTHREE") == SUCCESS_RESULT
+    assert source.read_text(encoding="utf-8") == "one\nTWO\nTHREE\nfour\n"
+
+
+def test_replace_lines_preserves_original_on_encoding_error(file_editing_agent: SerenaAgent, tmp_path: Path) -> None:
+    file_editing_agent.get_active_project_or_raise().project_config.encoding = "ascii"
+    source = tmp_path / "a.py"
+    original = b"one\ntwo\nthree\nfour\n"
+    source.write_bytes(original)
+
+    with pytest.raises(UnicodeEncodeError):
+        EditApi(file_editing_agent).replace_lines("a.py", start_line=1, end_line=2, content="café")
+
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("mode", ["literal", "regex"])
+@pytest.mark.parametrize(
+    "updated_content",
+    [
+        "b = foo()\nc = foo()\n",
+        "new = foo()\na = foo()\nb = foo()\nc = foo()\n",
+        "a = foo()\nc = foo()\nb = foo()\n",
+    ],
+    ids=["earlier-match-deleted", "earlier-match-inserted", "matches-reordered"],
+)
+def test_replace_in_files_rejects_preview_selection_after_file_changes(
+    api: EditApi, tmp_path: Path, mode: Literal["literal", "regex"], updated_content: str
+) -> None:
+    source = tmp_path / "a.py"
+    source.write_text("a = foo()\nb = foo()\nc = foo()\n", encoding="utf-8")
+    preview = api.replace_in_files("foo", "bar", mode=mode, dry_run=True)
+    assert isinstance(preview, ReplacementPreview)
+    selected_id = preview.occurrences[1].occurrence_id
+
+    source.write_text(updated_content, encoding="utf-8")
+    other_source = tmp_path / "b.py"
+    other_source.write_text("other = foo()\n", encoding="utf-8")
+    other_preview = api.replace_in_files("foo", "bar", mode=mode, relative_path="b.py", dry_run=True)
+    assert isinstance(other_preview, ReplacementPreview)
+
+    with pytest.raises(ValueError, match="NO changes were applied"):
+        api.replace_in_files("foo", "bar", mode=mode, occurrence_ids=[other_preview.occurrences[0].occurrence_id, selected_id])
+
+    assert source.read_text(encoding="utf-8") == updated_content
+    assert other_source.read_text(encoding="utf-8") == "other = foo()\n"
+
+
+def test_replace_in_files_applies_preview_selection_when_another_file_changes(api: EditApi, tmp_path: Path) -> None:
+    source = tmp_path / "a.py"
+    source.write_text("a = foo()\nb = foo()\nc = foo()\n", encoding="utf-8")
+    preview = api.replace_in_files("foo", "bar", mode="literal", dry_run=True)
+    assert isinstance(preview, ReplacementPreview)
+    other_source = tmp_path / "b.py"
+    other_source.write_text("other = foo()\n", encoding="utf-8")
+
+    api.replace_in_files("foo", "bar", mode="literal", occurrence_ids=[preview.occurrences[1].occurrence_id])
+
+    assert source.read_text(encoding="utf-8") == "a = foo()\nb = bar()\nc = foo()\n"
+    assert other_source.read_text(encoding="utf-8") == "other = foo()\n"
+
+
+def test_replace_in_files_rejects_preview_selection_for_a_different_match_range(api: EditApi, tmp_path: Path) -> None:
+    source = tmp_path / "a.py"
+    original_content = "a = foo()\nb = foo()\n"
+    source.write_text(original_content, encoding="utf-8")
+    preview = api.replace_in_files(r"(?<=a = )foo", "bar", mode="regex", dry_run=True)
+    assert isinstance(preview, ReplacementPreview)
+
+    with pytest.raises(ValueError, match="NO changes were applied"):
+        api.replace_in_files(r"(?<=b = )foo", "bar", mode="regex", occurrence_ids=[preview.occurrences[0].occurrence_id])
+
+    assert source.read_text(encoding="utf-8") == original_content
 
 
 class _TextOpsEditedFile(CodeEditor.EditedFile):
@@ -114,6 +191,9 @@ class _LineEditingCodeEditor(CodeEditor[Any]):
             contents = f.read()
         yield _TextOpsEditedFile(relative_path, contents, fail_on_insert=self.fail_on_insert)
 
+    def _on_file_created(self, relative_path: str) -> None:
+        pass
+
     def _find_unique_symbol(self, name_path: str, relative_file_path: str) -> Any:
         raise NotImplementedError
 
@@ -131,15 +211,6 @@ def line_editing_api(tmp_path: Path) -> tuple[EditApi, _LineEditingCodeEditor]:
     agent.serena_config.default_max_tool_answer_chars = 10000
     agent.get_language_backend.return_value.create_code_editor.return_value = editor
     return EditApi(agent), editor
-
-
-def test_replace_lines_replaces_the_range(line_editing_api: tuple[EditApi, _LineEditingCodeEditor], tmp_path: Path) -> None:
-    api, _ = line_editing_api
-
-    result = api.replace_lines("a.py", start_line=1, end_line=2, content="TWO\nTHREE")
-
-    assert result == SUCCESS_RESULT
-    assert (tmp_path / "a.py").read_text(encoding="utf-8") == "one\nTWO\nTHREE\nfour\n"
 
 
 def test_delete_lines_rejects_negative_line_indices(line_editing_api: tuple[EditApi, _LineEditingCodeEditor], tmp_path: Path) -> None:
@@ -186,87 +257,3 @@ def test_insert_at_line_rejects_negative_line_index(line_editing_api: tuple[Edit
         api.insert_at_line("a.py", line=-1, content="X")
 
     assert source.read_text(encoding="utf-8") == original
-
-
-def test_replace_lines_keeps_the_file_when_the_insert_fails(
-    line_editing_api: tuple[EditApi, _LineEditingCodeEditor], tmp_path: Path
-) -> None:
-    """The range must not be deleted durably if the replacement cannot be written.
-
-    Deleting the range and inserting the replacement as two separate operations persists
-    the first one, so a failure in between leaves the caller with a file that has lost
-    the lines it asked to replace.
-    """
-    api, editor = line_editing_api
-    editor.fail_on_insert = True
-
-    with pytest.raises(RuntimeError, match="simulated insert failure"):
-        api.replace_lines("a.py", start_line=1, end_line=2, content="TWO\nTHREE")
-
-    assert (tmp_path / "a.py").read_text(encoding="utf-8") == "one\ntwo\nthree\nfour\n"
-
-
-@pytest.mark.parametrize("mode", ["literal", "regex"])
-@pytest.mark.parametrize(
-    "updated_content",
-    [
-        "b = foo()\nc = foo()\n",
-        "new = foo()\na = foo()\nb = foo()\nc = foo()\n",
-        "a = foo()\nc = foo()\nb = foo()\n",
-    ],
-    ids=["earlier-match-deleted", "earlier-match-inserted", "matches-reordered"],
-)
-def test_replace_in_files_rejects_preview_selection_after_file_changes(
-    line_editing_api: tuple[EditApi, _LineEditingCodeEditor], tmp_path: Path, mode: Literal["literal", "regex"], updated_content: str
-) -> None:
-    api, _ = line_editing_api
-    source = tmp_path / "a.py"
-    source.write_text("a = foo()\nb = foo()\nc = foo()\n", encoding="utf-8")
-    preview = api.replace_in_files("foo", "bar", mode=mode, dry_run=True)
-    assert isinstance(preview, ReplacementPreview)
-    selected_id = preview.occurrences[1].occurrence_id
-
-    source.write_text(updated_content, encoding="utf-8")
-    other_source = tmp_path / "b.py"
-    other_source.write_text("other = foo()\n", encoding="utf-8")
-    other_preview = api.replace_in_files("foo", "bar", mode=mode, relative_path="b.py", dry_run=True)
-    assert isinstance(other_preview, ReplacementPreview)
-
-    with pytest.raises(ValueError, match="NO changes were applied"):
-        api.replace_in_files("foo", "bar", mode=mode, occurrence_ids=[other_preview.occurrences[0].occurrence_id, selected_id])
-
-    assert source.read_text(encoding="utf-8") == updated_content
-    assert other_source.read_text(encoding="utf-8") == "other = foo()\n"
-
-
-def test_replace_in_files_applies_preview_selection_when_another_file_changes(
-    line_editing_api: tuple[EditApi, _LineEditingCodeEditor], tmp_path: Path
-) -> None:
-    api, _ = line_editing_api
-    source = tmp_path / "a.py"
-    source.write_text("a = foo()\nb = foo()\nc = foo()\n", encoding="utf-8")
-    preview = api.replace_in_files("foo", "bar", mode="literal", dry_run=True)
-    assert isinstance(preview, ReplacementPreview)
-    other_source = tmp_path / "b.py"
-    other_source.write_text("other = foo()\n", encoding="utf-8")
-
-    api.replace_in_files("foo", "bar", mode="literal", occurrence_ids=[preview.occurrences[1].occurrence_id])
-
-    assert source.read_text(encoding="utf-8") == "a = foo()\nb = bar()\nc = foo()\n"
-    assert other_source.read_text(encoding="utf-8") == "other = foo()\n"
-
-
-def test_replace_in_files_rejects_preview_selection_for_a_different_match_range(
-    line_editing_api: tuple[EditApi, _LineEditingCodeEditor], tmp_path: Path
-) -> None:
-    api, _ = line_editing_api
-    source = tmp_path / "a.py"
-    original_content = "a = foo()\nb = foo()\n"
-    source.write_text(original_content, encoding="utf-8")
-    preview = api.replace_in_files(r"(?<=a = )foo", "bar", mode="regex", dry_run=True)
-    assert isinstance(preview, ReplacementPreview)
-
-    with pytest.raises(ValueError, match="NO changes were applied"):
-        api.replace_in_files(r"(?<=b = )foo", "bar", mode="regex", occurrence_ids=[preview.occurrences[0].occurrence_id])
-
-    assert source.read_text(encoding="utf-8") == original_content

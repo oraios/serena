@@ -194,19 +194,33 @@ class LineEnding(Enum):
             raise ValueError(f"Invalid line_ending: {value!r}. Valid values are: {valid}") from e
 
 
+class LanguageServerFileSystemSyncStrategy(Enum):
+    """Strategy for notifying language servers of file changes made outside Serena."""
+
+    FULL = "full"
+    NONE = "none"
+
+
 @dataclass
 class SharedConfig(ToolInclusionDefinition, ApiInclusionDefinition, ToStringMixin):
     """Shared between SerenaConfig and ProjectConfig, the latter used to override values in the form
     (same as in ModeSelectionDefinition).
-    The defaults here shall be none and should be set to the global default values in SerenaConfig.
+    The defaults here shall be none and should normally be set to the global default values in SerenaConfig.
+    Fields whose effective defaults are resolved dynamically may remain unset.
     """
 
     symbol_info_budget: float | None = None
     language_backend: LanguageBackend | None = None
     agent_interface: AgentInterface | None = None
     line_ending: LineEnding | None = None
+    ls_file_system_sync_strategy: str | None = None
     read_only_memory_patterns: list[str] = field(default_factory=list)
     ignored_memory_patterns: list[str] = field(default_factory=list)
+    ls_idle_shutdown_minutes: float | None = None
+    """
+    the number of idle minutes after which a language server is stopped until its next use.
+    Zero disables idle shutdown. If unset, the project inherits the global setting, which defaults to disabled.
+    """
     ls_specific_settings: dict = field(default_factory=dict)
     """Advanced configuration option allowing to configure language server implementation specific options, see SolidLSPSettings for more info."""
 
@@ -574,11 +588,13 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             initial_prompt=data["initial_prompt"],
             encoding=data["encoding"],
             line_ending=line_ending,
+            ls_file_system_sync_strategy=data["ls_file_system_sync_strategy"],
             language_backend=language_backend,
             agent_interface=agent_interface,
             added_modes=data["added_modes"],
             default_modes=data["default_modes"],
             symbol_info_budget=symbol_info_budget,
+            ls_idle_shutdown_minutes=data["ls_idle_shutdown_minutes"],
             ls_specific_settings=data.get("ls_specific_settings", {}),
             activation_command=data.get("activation_command"),
             activation_command_timeout=activation_command_timeout,
@@ -1510,6 +1526,26 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
             if log_choice:
                 log.info(f"Using language backend from global configuration: {language_backend.name}")
         return language_backend
+
+    def determine_ls_file_system_sync_strategy(self, project_config: ProjectConfig | None = None) -> LanguageServerFileSystemSyncStrategy:
+        """Determine how to notify language servers of changes made outside Serena.
+
+        The project setting takes precedence over the global setting. Invalid values are logged and treated
+        as unset. If neither setting provides a valid strategy, use the recommended strategy.
+        """
+        for source, config in (("project", project_config), ("global", self)):
+            if config is None or config.ls_file_system_sync_strategy is None:
+                continue
+            value = config.ls_file_system_sync_strategy
+            try:
+                return LanguageServerFileSystemSyncStrategy(str(value).lower())
+            except ValueError:
+                valid = ", ".join(strategy.value for strategy in LanguageServerFileSystemSyncStrategy)
+                log.warning(
+                    f"Ignoring invalid ls_file_system_sync_strategy {value!r} in the {source} configuration. Valid values are {valid}."
+                )
+
+        return LanguageServerFileSystemSyncStrategy.FULL
 
     def get_ls_priority(self, ls_id: LanguageServerIdLike) -> int:
         """
