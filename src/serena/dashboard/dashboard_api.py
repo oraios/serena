@@ -14,6 +14,7 @@ from flask import Flask, Response, redirect, request, send_from_directory
 from pydantic import BaseModel
 from sensai.util import logging
 from sensai.util.pickle import dump_pickle
+from werkzeug.serving import ThreadedWSGIServer
 
 from serena.analytics import ToolUsageStats
 from serena.config.serena_config import SerenaConfig, SerenaPaths
@@ -32,6 +33,19 @@ log = logging.getLogger(__name__)
 
 # disable Werkzeug's logging to avoid cluttering the output
 logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+
+class DashboardPortError(RuntimeError):
+    """Failure to bind the explicitly requested dashboard port."""
+
+
+class _DashboardServer(ThreadedWSGIServer):
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class RequestLog(BaseModel):
@@ -865,9 +879,18 @@ class SerenaDashboardAPI:
         self._app.run(host=self._host, port=port, debug=False, use_reloader=False, threaded=True)
         return port
 
-    def run_in_thread(self) -> tuple[threading.Thread, int]:
-        port = self._find_first_free_port(self.BASE_PORT, self._host)
+    def run_in_thread(self, port: int | None = None) -> tuple[threading.Thread, int]:
+        if port is None:
+            port = self._find_first_free_port(self.BASE_PORT, self._host)
+            thread = threading.Thread(target=lambda: self.run(port=port), daemon=True)
+        else:
+            if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+                raise ValueError(f"Invalid dashboard port: {port!r}; expected an integer from 1 to 65535")
+            try:
+                server = _DashboardServer(self._host, port, self._app)
+            except SystemExit as e:
+                raise DashboardPortError(f"Could not start the web dashboard on {self._host}:{port}") from e
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
         log.info("Starting dashboard (listen_address=%s, port=%d)", self._host, port)
-        thread = threading.Thread(target=lambda: self.run(port=port), daemon=True)
         thread.start()
         return thread, port

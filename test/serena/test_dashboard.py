@@ -1,3 +1,5 @@
+import socket
+import urllib.request
 from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -99,3 +101,37 @@ def test_config_overview_reports_project_trust(monkeypatch: pytest.MonkeyPatch, 
     assert response["web_dashboard_open_on_launch"] is open_on_launch
     assert response["active_project"]["is_trusted"] is trusted
     assert response["active_project"]["name"] == ("example" if project is not None else None)
+
+
+def test_dashboard_uses_requested_port_and_serves_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SerenaDashboardAPI, "_fetch_news", lambda self: None)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    dashboard = _make_dashboard(None)
+    thread, actual_port = dashboard.run_in_thread(port=port)
+    assert thread.is_alive()
+    assert actual_port == port
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
+        assert response.status == 200
+    with pytest.raises(RuntimeError, match=str(port)):
+        _make_dashboard(None).run_in_thread(port=port)
+
+
+def test_dashboard_rejects_an_occupied_requested_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SerenaDashboardAPI, "_fetch_news", lambda self: None)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        dashboard = _make_dashboard(None)
+        with pytest.raises(RuntimeError, match=str(port)):
+            dashboard.run_in_thread(port=port)
+
+
+@pytest.mark.parametrize("port", [0, -1, 65536, True, "invalid"])
+def test_dashboard_rejects_invalid_requested_port(monkeypatch: pytest.MonkeyPatch, port: object) -> None:
+    monkeypatch.setattr(SerenaDashboardAPI, "_fetch_news", lambda self: None)
+    dashboard = _make_dashboard(None)
+    with pytest.raises(ValueError, match="Invalid dashboard port"):
+        dashboard.run_in_thread(port=port)  # type: ignore[arg-type]

@@ -830,6 +830,7 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
     trace_lsp_communication: bool = False
     web_dashboard: bool = True
     web_dashboard_open_on_launch: bool | None = None
+    web_dashboard_port: int | None = None
     web_dashboard_interface: str | None = None
     web_dashboard_listen_address: str = "127.0.0.1"
     web_dashboard_trusted_hosts: list[str] = field(default_factory=lambda: ["127.0.0.1", "localhost"])

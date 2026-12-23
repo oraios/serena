@@ -82,6 +82,9 @@ web_dashboard_open_on_launch:
 # See https://oraios.github.io/serena/02-usage/060_dashboard.html
 web_dashboard_interface:
 
+# Fixed dashboard port (1-65535); leave empty to select the first available port.
+web_dashboard_port:
+
 # the address the web dashboard will listen on (bind address).
 web_dashboard_listen_address: 127.0.0.1
 

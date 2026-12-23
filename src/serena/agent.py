@@ -774,7 +774,7 @@ class SerenaAgent:
         # This should be the last thing to happen in the initialization since the dashboard
         # may access various parts of the agent
         if dashboard_api:
-            dashboard_thread, port = dashboard_api.run_in_thread()
+            dashboard_thread, port = dashboard_api.run_in_thread(port=self.serena_config.web_dashboard_port)
             self._dashboard_manager = DashboardManager(
                 port,
                 self.serena_config.web_dashboard_listen_address,
