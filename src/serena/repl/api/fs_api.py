@@ -215,10 +215,8 @@ class FsApi(FacadeApi):
         # validate the destination path
         project.validate_relative_path(relative_path)
 
-        # write the file and avoid double-translating existing CRLF
-        # sequences when newline translation (e.g. line_ending=crlf) is active
-        normalized_content = content.replace("\r\n", "\n")
-        self._create_code_editor().create_file(relative_path, normalized_content)
+        # write the file
+        self._create_code_editor().create_file(relative_path, content)
 
         answer = f"File created: {relative_path}."
         if will_overwrite_existing:
