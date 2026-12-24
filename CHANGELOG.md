@@ -3,6 +3,7 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Fix: `WorkspaceEdit` handling now prefers `documentChanges` over `changes` per LSP 3.17 (avoiding duplicate application) and honors `RenameFileOptions` (`overwrite`/`ignoreIfExists`) instead of silently overwriting existing destination files (#2384, #2385)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
