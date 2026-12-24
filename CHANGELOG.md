@@ -48,6 +48,8 @@ Status of the `main` branch. Changes prior to the next official version change w
     (e.g. `sh -c 'echo a; echo b'` ran only `sh -c echo`). A command given as separate arguments is now
     passed through as-is via `exec`; a command given as one string (as in `compose.yaml`) is still split (#2346)
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
+  - Fix: patterns starting with an escaped `#` or `!` in the root `.gitignore` (e.g. `\#*\#` for Emacs auto-save files)
+    were treated as a comment or a negation, so files ignored by git were searched and listed
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh

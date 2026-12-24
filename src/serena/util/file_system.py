@@ -418,10 +418,6 @@ class GitignoreParser:
             if not line:
                 continue
 
-            # Handle escaped characters at the beginning
-            if line.startswith(("\\#", "\\!")):
-                line = line[1:]
-
             # Determine if pattern is anchored to the gitignore directory and remove leading slash for processing
             is_anchored = line.startswith("/")
             if is_anchored:
