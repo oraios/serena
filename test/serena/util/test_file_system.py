@@ -735,13 +735,23 @@ build/
         )
 
         parser = GitignoreParser(str(test_dir))
-        specs = parser.get_ignore_specs()
 
-        assert len(specs) == 1
-        patterns = specs[0].patterns
+        assert parser.should_ignore("#not-a-comment.txt")
+        assert parser.should_ignore("!not-negation.txt")
+        assert not parser.should_ignore("not-a-comment.txt")
+        assert not parser.should_ignore("not-negation.txt")
 
-        assert "#not-a-comment.txt" in patterns
-        assert "!not-negation.txt" in patterns
+    @pytest.mark.parametrize("subdirectory", ["", "pkg"])
+    def test_escaped_hash_with_wildcard(self, subdirectory: str):
+        """Test the pattern for Emacs auto-save files, as used in GitHub's Emacs.gitignore template."""
+        gitignore_dir = self.repo_path / "test_emacs" / subdirectory
+        gitignore_dir.mkdir(parents=True)
+        (gitignore_dir / ".gitignore").write_text("\\#*\\#\n")
+
+        parser = GitignoreParser(str(self.repo_path / "test_emacs"))
+
+        assert parser.should_ignore(os.path.join(subdirectory, "#main.py#"))
+        assert not parser.should_ignore(os.path.join(subdirectory, "main.py"))
 
     def test_escaped_negation_patterns(self):
         test_dir = self.repo_path / "test_escaped_negation"
@@ -756,14 +766,6 @@ build/
         )
 
         parser = GitignoreParser(str(test_dir))
-        specs = parser.get_ignore_specs()
-
-        assert len(specs) == 1
-        patterns = specs[0].patterns
-
-        # Key assertions: escaped exclamation becomes literal, real negation preserved
-        assert "!not-negation.log" in patterns  # escaped -> literal
-        assert "!actual-negation.log" in patterns  # real negation preserved
 
         # Test the actual behavioral difference between escaped and real negation:
         # *.log pattern should ignore test.log
@@ -771,6 +773,9 @@ build/
 
         # Escaped negation file should still be ignored by *.log pattern
         assert parser.should_ignore("!not-negation.log")
+
+        # The escaped pattern must not re-include the file without the exclamation mark
+        assert parser.should_ignore("not-negation.log")
 
         # Actual negation should override the *.log pattern
         assert not parser.should_ignore("actual-negation.log")
