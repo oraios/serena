@@ -63,6 +63,8 @@ Status of the `main` branch. Changes prior to the next official version change w
       and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
     - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
       synchronisation is disabled for the LSP backend
+  - Fix: the editing tools (e.g. `replace_content`, `replace_symbol_body`) added a blank line after every line, or left
+    mixed line endings in the file, if the text passed by the agent contained CRLF line breaks
 
 * Language Servers:
   - Bump the bundled Pyrefly language server to 1.5.3 from 1.2.0. Renaming a file now also rewrites relative imports
