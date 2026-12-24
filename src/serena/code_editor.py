@@ -14,7 +14,7 @@ from serena.symbol import JetBrainsSymbol, LanguageServerSymbol, LanguageServerS
 from solidlsp import SolidLanguageServer, ls_types
 from solidlsp.ls import LSPFileBuffer
 from solidlsp.ls_utils import PathUtils, TextStepper, TextUtils
-from solidlsp.lsp_protocol_handler.lsp_types import FileChangeType
+from solidlsp.lsp_protocol_handler.lsp_types import FileChangeType, RenameFileOptions
 
 from .ls_manager import LanguageServerFileChangeEvent
 from .project import Project
@@ -406,34 +406,52 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
                 edited_file.apply_text_edits(self._text_edits)
 
     class EditOperationRenameFile(EditOperation):
-        def __init__(self, code_editor: "LanguageServerCodeEditor", old_uri: str, new_uri: str):
+        def __init__(
+            self,
+            code_editor: "LanguageServerCodeEditor",
+            old_uri: str,
+            new_uri: str,
+            options: RenameFileOptions | None = None,
+        ):
             self._code_editor = code_editor
             self._old_relative_path = code_editor._relative_path_from_uri(old_uri)
             self._new_relative_path = code_editor._relative_path_from_uri(new_uri)
+            self._options = options
 
         def apply(self) -> None:
             old_abs_path = os.path.join(self._code_editor.project_root, self._old_relative_path)
             new_abs_path = os.path.join(self._code_editor.project_root, self._new_relative_path)
-            os.rename(old_abs_path, new_abs_path)
+            overwrite = bool(self._options.get("overwrite")) if self._options else False
+            ignore_if_exists = bool(self._options.get("ignoreIfExists")) if self._options else False
+            if os.path.exists(new_abs_path) and not (os.path.exists(old_abs_path) and os.path.samefile(old_abs_path, new_abs_path)):
+                if not overwrite:
+                    if ignore_if_exists:
+                        return
+                    raise FileExistsError(
+                        f"Cannot rename '{self._old_relative_path}' to '{self._new_relative_path}': destination already exists"
+                    )
+            if overwrite:
+                os.replace(old_abs_path, new_abs_path)
+            else:
+                os.rename(old_abs_path, new_abs_path)
 
     def _workspace_edit_to_edit_operations(self, workspace_edit: ls_types.WorkspaceEdit) -> list["LanguageServerCodeEditor.EditOperation"]:
         operations: list[LanguageServerCodeEditor.EditOperation] = []
 
-        if "changes" in workspace_edit:
-            for uri, edits in workspace_edit["changes"].items():
-                operations.append(self.EditOperationFileTextEdits(self, uri, edits))
-
-        if "documentChanges" in workspace_edit:
+        if "documentChanges" in workspace_edit and workspace_edit["documentChanges"] is not None:
             for change in workspace_edit["documentChanges"]:
                 if "textDocument" in change and "edits" in change:
                     operations.append(self.EditOperationFileTextEdits(self, change["textDocument"]["uri"], change["edits"]))
                 elif "kind" in change:
                     if change["kind"] == "rename":
-                        operations.append(self.EditOperationRenameFile(self, change["oldUri"], change["newUri"]))
+                        operations.append(self.EditOperationRenameFile(self, change["oldUri"], change["newUri"], change.get("options")))
                     else:
                         raise ValueError(f"Unhandled document change kind: {change}; Please report to Serena developers.")
                 else:
                     raise ValueError(f"Unhandled document change format: {change}; Please report to Serena developers.")
+        elif "changes" in workspace_edit and workspace_edit["changes"] is not None:
+            for uri, edits in workspace_edit["changes"].items():
+                operations.append(self.EditOperationFileTextEdits(self, uri, edits))
 
         return operations
 
