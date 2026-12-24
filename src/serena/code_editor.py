@@ -430,7 +430,10 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
                     raise FileExistsError(
                         f"Cannot rename '{self._old_relative_path}' to '{self._new_relative_path}': destination already exists"
                     )
-            os.rename(old_abs_path, new_abs_path)
+            if overwrite:
+                os.replace(old_abs_path, new_abs_path)
+            else:
+                os.rename(old_abs_path, new_abs_path)
 
     def _workspace_edit_to_edit_operations(self, workspace_edit: ls_types.WorkspaceEdit) -> list["LanguageServerCodeEditor.EditOperation"]:
         operations: list[LanguageServerCodeEditor.EditOperation] = []
