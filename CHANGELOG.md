@@ -3,6 +3,7 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Fix: `insert_before_symbol` now preserves a leading UTF-8 BOM (`\ufeff`) at offset 0 instead of displacing it into the file body when inserting before a symbol on line 0 (#2386)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
