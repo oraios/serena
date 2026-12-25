@@ -665,6 +665,7 @@ class Dashboard {
             },
             error: function (xhr, status, error) {
                 console.error('Error loading config overview:', error);
+                self.lastConfigDataJson = null;
                 self.$configDisplay.html('<div class="error-message">Error loading configuration</div>');
                 self.$basicStatsDisplay.html('<div class="error-message">Error loading stats</div>');
                 self.$projectsDisplay.html('<div class="error-message">Error loading projects</div>');
