@@ -79,6 +79,15 @@ class PowerShellLanguageServer(SolidLanguageServer):
         ]
 
     @staticmethod
+    def _ps_literal(value: str | Path) -> str:
+        """
+        Returns the PowerShell single-quoted string literal for the given value.
+
+        Any ``'`` in the value is doubled, as paths may contain one (e.g. a user directory such as ``O'Neil``).
+        """
+        return "'" + str(value).replace("'", "''") + "'"
+
+    @staticmethod
     def _get_pwsh_path() -> str | None:
         """Get the path to PowerShell Core (pwsh) executable."""
         # Check if pwsh is in PATH
@@ -200,8 +209,8 @@ class PowerShellLanguageServer(SolidLanguageServer):
                     (
                         "Save-Module "
                         "-Name PSScriptAnalyzer "
-                        f"-RequiredVersion '{psscriptanalyzer_version}' "
-                        f"-Path '{bundled_modules_path}' "
+                        f"-RequiredVersion {cls._ps_literal(psscriptanalyzer_version)} "
+                        f"-Path {cls._ps_literal(bundled_modules_path)} "
                         "-Force "
                         "-ErrorAction Stop"
                     ),
@@ -226,14 +235,14 @@ class PowerShellLanguageServer(SolidLanguageServer):
         # Using list format for robust argument handling - the PowerShell command
         # after -Command must be a single string element
         pses_command = (
-            f"& '{pses_path}' "
+            f"& {self._ps_literal(pses_path)} "
             f"-HostName 'SolidLSP' "
             f"-HostProfileId 'solidlsp' "
             f"-HostVersion '1.0.0' "
-            f"-BundledModulesPath '{bundled_modules_path}' "
-            f"-LogPath '{log_path}' "
+            f"-BundledModulesPath {self._ps_literal(bundled_modules_path)} "
+            f"-LogPath {self._ps_literal(log_path)} "
             f"-LogLevel 'Information' "
-            f"-SessionDetailsPath '{session_details_path}' "
+            f"-SessionDetailsPath {self._ps_literal(session_details_path)} "
             f"-Stdio"
         )
         cmd: list[str] = [

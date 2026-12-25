@@ -133,6 +133,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
   - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
     nested classes and a large template made all subsequent symbol requests hang until the tool timeout
+  - Fix: the PowerShell language server could not be installed or started when a path it uses contains an
+    apostrophe, e.g. a Windows user directory such as `C:\Users\O'Neil`
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
