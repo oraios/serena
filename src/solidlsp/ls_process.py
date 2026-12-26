@@ -79,9 +79,10 @@ class Request(ToStringMixin):
         def is_error(self) -> bool:
             return self.error is not None
 
-    def __init__(self, request_id: int, method: str) -> None:
+    def __init__(self, request_id: int, method: str, ls_id: LanguageServerIdLike | None = None) -> None:
         self._request_id = request_id
         self._method = method
+        self._ls_id = ls_id
         self._status = "pending"
         self._result_queue: Queue[Request.Result] = Queue()
 
@@ -106,7 +107,8 @@ class Request(ToStringMixin):
             return self._result_queue.get(timeout=timeout)
         except Empty as e:
             if timeout is not None:
-                raise TimeoutError(f"Request timed out ({timeout=})") from e
+                server = self._ls_id.get_key() if self._ls_id is not None else "unknown"
+                raise TimeoutError(f"Request timed out ({timeout=}, server={server}, method={self._method}, id={self._request_id})") from e
             raise e
 
 
@@ -348,7 +350,7 @@ class LanguageServerInterface(ABC):
             request_id = self.request_id
             self.request_id += 1
 
-        request = Request(request_id=request_id, method=method)
+        request = Request(request_id=request_id, method=method, ls_id=self.ls_id)
         log.debug("Starting: %s", request)
 
         with self._response_handlers_lock:
