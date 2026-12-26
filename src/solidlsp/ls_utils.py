@@ -481,8 +481,23 @@ class PathUtils:
 
 @dataclass(frozen=True)
 class DecodedFile:
+    """
+    Represents a decoded text file
+    """
+
     text: str
+    """
+    the decoded file contents
+    """
     used_fallback_encoding: bool
+    """
+    whether a fallback encoding was used to decode the file (because the project's main declared encoding
+    did not apply). The fallback decoding was inferred from file contents and may or may not be the file's
+    actual encoding.
+    
+    Note: When a fallback encoding has been used, it is not typically safe to write edited contents
+    back to the file.
+    """
 
 
 class FileUtils:

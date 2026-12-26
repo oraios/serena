@@ -6,6 +6,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Self
 
+from solidlsp.ls_utils import DecodedFile
+
 if TYPE_CHECKING:
     from serena.project import Project
 
@@ -14,7 +16,7 @@ log = logging.getLogger(__name__)
 
 class FileProxy(ABC):
     @abstractmethod
-    def get_contents(self) -> str:
+    def read_file(self) -> DecodedFile:
         """:return: the contents of the file as a string."""
 
     @abstractmethod
@@ -44,12 +46,12 @@ class LocalProjectFileProxy(FileProxy):
         self._relative_path = relative_path
         self._project = project
 
-    def get_contents(self) -> str:
+    def read_file(self) -> DecodedFile:
         # local import, because solidlsp imports this module via serena.util.text_utils
         from solidlsp.ls_utils import FileUtils
 
         abs_path = os.path.join(self._project.project_root, self._relative_path)
-        return FileUtils.read_file(abs_path, encoding=self._project.project_config.encoding)
+        return FileUtils.read_file_with_decoding_info(abs_path, encoding=self._project.project_config.encoding)
 
     def get_relative_path(self) -> str:
         return self._relative_path

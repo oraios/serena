@@ -13,7 +13,7 @@ from serena.jetbrains.jetbrains_plugin_client import JetBrainsPluginClient, Serv
 from serena.symbol import JetBrainsSymbol, LanguageServerSymbol, LanguageServerSymbolRetriever, PositionInFile, Symbol
 from solidlsp import SolidLanguageServer, ls_types
 from solidlsp.ls import LSPFileBuffer
-from solidlsp.ls_utils import FileUtils, PathUtils, TextStepper, TextUtils
+from solidlsp.ls_utils import PathUtils, TextStepper, TextUtils
 from solidlsp.lsp_protocol_handler.lsp_types import FileChangeType
 
 from .ls_manager import LanguageServerFileChangeEvent
@@ -517,13 +517,9 @@ class JetBrainsCodeEditor(CodeEditor[JetBrainsSymbol]):
             super().__init__(relative_path)
             path = os.path.join(project.project_root, relative_path)
             log.info("Editing file: %s", path)
-            if FileProxy.is_external_path(relative_path, project):
-                self._content = FileProxy.from_project_relative_path(project, relative_path).get_contents()
-                self._used_fallback_encoding = False
-            else:
-                decoded = FileUtils.read_file_with_decoding_info(path, project.project_config.encoding)
-                self._content = decoded.text
-                self._used_fallback_encoding = decoded.used_fallback_encoding
+            decoded_file = FileProxy.from_project_relative_path(project, relative_path).read_file()
+            self._content = decoded_file.text
+            self._used_fallback_encoding = decoded_file.used_fallback_encoding
 
         @property
         def used_fallback_encoding(self) -> bool:
