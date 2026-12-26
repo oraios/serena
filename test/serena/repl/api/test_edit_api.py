@@ -2,15 +2,20 @@
 Tests for the editing facade API (backend-independent parts, without a language server).
 """
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
+from unittest.mock import MagicMock
 
 import pytest
 
 from serena.agent import SerenaAgent
 from serena.analytics import ReplFacadeMethodUsageStats
+from serena.code_editor import CodeEditor, JetBrainsCodeEditor, LanguageServerCodeEditor
+from serena.jetbrains.jetbrains_plugin_client import JetBrainsPluginClient
 from serena.repl.api.edit_api import SUCCESS_RESULT, EditApi, ReplacementPreview
 from serena.repl.facade import ApiScope, Facade
+from solidlsp.ls import LSPFileBuffer
 
 
 @pytest.fixture
@@ -63,6 +68,45 @@ def test_replace_in_files_guard_failure_includes_preview(preview_api: EditApi) -
     with pytest.raises(ValueError, match="expected_count=1") as exc_info:
         preview_api.replace_in_files("foo", "bar", mode="literal", expected_count=1)
     assert "b.py" in str(exc_info.value)  # the listing of prospective changes is included
+
+
+@pytest.mark.parametrize("backend", ["lsp", "jetbrains"])
+@pytest.mark.parametrize("operation", ["replace_content", "replace_in_files"])
+@pytest.mark.parametrize("project_encoding", ["utf-8", "latin-1"])
+def test_edit_respects_project_encoding(
+    file_editing_agent: SerenaAgent, monkeypatch: pytest.MonkeyPatch, backend: str, operation: str, project_encoding: str
+) -> None:
+    project = file_editing_agent.get_active_project_or_raise()
+    path = Path(project.project_root) / "greeting.py"
+    original = '# café au lait, crème brûlée\nGREETING = "café"\n'
+    path.write_bytes(original.encode("latin-1"))
+    project.project_config.encoding = project_encoding
+    assert "GREETING" in project.read_file(path.name)
+
+    if backend == "lsp":
+        language_server = MagicMock()
+        buffer = LSPFileBuffer(path, path.as_uri(), project_encoding, 0, "python", 1, language_server)
+        language_server.open_file.return_value = nullcontext(buffer)
+        retriever = MagicMock(project=project)
+        retriever.get_language_server.return_value = language_server
+        editor: CodeEditor = LanguageServerCodeEditor(retriever)
+    else:
+        monkeypatch.setattr(JetBrainsPluginClient, "from_project", MagicMock(return_value=nullcontext(MagicMock())))
+        editor = JetBrainsCodeEditor(project)
+
+    agent = MagicMock()
+    agent.get_active_project_or_raise.return_value = project
+    agent.get_language_backend.return_value.create_code_editor.return_value = editor
+    api = EditApi(agent)
+    replace = getattr(api, operation)
+
+    if project_encoding == "utf-8":
+        with pytest.raises(ValueError, match="Cannot edit .* project encoding"):
+            replace(relative_path=path.name, needle="GREETING", repl="MESSAGE", mode="literal")
+        assert path.read_bytes() == original.encode("latin-1")
+    else:
+        replace(relative_path=path.name, needle="GREETING", repl="MESSAGE", mode="literal")
+        assert path.read_text(encoding="latin-1") == original.replace("GREETING", "MESSAGE")
 
 
 def test_replace_lines_replaces_the_range(api: EditApi, tmp_path: Path) -> None:

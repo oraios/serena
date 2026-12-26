@@ -223,7 +223,7 @@ class Project(ToStringMixin):
             path token like "<ext:FileUtil.class|472e0a13>"
         :return: the content of the file
         """
-        return FileProxy.from_project_relative_path(self, relative_path).get_contents()
+        return FileProxy.from_project_relative_path(self, relative_path).read_file().text
 
     @property
     def _ignore_spec(self) -> pathspec.PathSpec:

@@ -344,7 +344,7 @@ def search_files(
         """Process a single file - this function will be parallelized."""
         relative_path = file_proxy.get_relative_path()
         try:
-            file_content = file_proxy.get_contents()
+            file_content = file_proxy.read_file().text
             search_results = search_text(
                 pattern,
                 content=file_content,
@@ -784,7 +784,7 @@ class MultiFileReplacement:
         files: list[tuple[str, str]] = []
         for file_proxy in sorted(file_collection, key=lambda f: f.get_relative_path()):
             try:
-                files.append((file_proxy.get_relative_path(), file_proxy.get_contents()))
+                files.append((file_proxy.get_relative_path(), file_proxy.read_file().text))
             except Exception:
                 continue  # skip unreadable (e.g. binary) files
         return files
