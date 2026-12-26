@@ -159,7 +159,7 @@ Some languages require additional installations or setup steps, as noted.
   (by default, uses [Pyright](https://github.com/microsoft/pyright) (language `python`);
   alternatives: [BasedPyright](https://github.com/DetachHead/basedpyright) (language `python_basedpyright`),
   [ty](https://github.com/astral-sh/ty) (language `python_ty`),
-  [pyrefly](https://github.com/facebook/pyrefly) (language `python_pyrefly`),
+  [pyrefly](https://github.com/pyrefly-org/pyrefly) (language `python_pyrefly`),
   [Jedi](https://github.com/pappasam/jedi-language-server) (language `python_jedi`);
   Pyright, BasedPyright, ty, and pyrefly require `uv`/`uvx` in PATH)
 * **QML**

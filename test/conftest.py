@@ -14,7 +14,7 @@ from _pytest.mark import Mark, MarkDecorator
 from sensai.util import logging
 
 from serena.agent import SerenaAgent
-from serena.config.serena_config import SerenaConfig, SerenaPaths
+from serena.config.serena_config import ProjectConfig, SerenaConfig, SerenaPaths
 from serena.constants import SERENA_MANAGED_DIR_NAME
 from serena.project import Project
 from serena.util.file_system import GitignoreParser
@@ -283,6 +283,38 @@ def project_with_ls_context(ls_id: LanguageServerId, repo_root_override: str | N
 
 
 @contextmanager
+def project_with_explicit_ls_context(
+    ls_id: LanguageServerId, repo_root_override: str | None = None, ls_specific_settings: dict | None = None
+) -> Iterator[Project]:
+    """
+    Like :func:`project_with_ls_context`, but the project runs the GIVEN language server: ``project_with_ls_context``
+    loads the repo's own ``.serena/project.yml``, which for the Python test repo names ``python`` (pyright) whatever
+    backend the test asked for, so a test of a specific backend (``PYTHON_PYREFLY``, ``PYTHON_TY``) needs this one.
+    """
+    repo_path = str(get_repo_path(ls_id)) if repo_root_override is None else repo_root_override
+    project = Project(
+        project_root=repo_path,
+        project_config=ProjectConfig(
+            project_name=f"test_repo_{ls_id}",
+            language_servers=[ls_id],
+            ignored_paths=[],
+            excluded_tools=[],
+            read_only=False,
+            ignore_all_files_in_gitignore=True,
+            initial_prompt="",
+            encoding="utf-8",
+            ls_specific_settings=ls_specific_settings or {},
+        ),
+        serena_config=create_default_serena_config(),
+    )
+    try:
+        project.create_language_server_manager()
+        yield project
+    finally:
+        project.shutdown(timeout=5)
+
+
+@contextmanager
 def agent_for_project_context(ls_id: LanguageServerId, repo_root_override: str | None = None) -> Iterator[SerenaAgent]:
     project_root = str(get_repo_path(ls_id)) if repo_root_override is None else repo_root_override
     agent = SerenaAgent(project=project_root, serena_config=create_default_serena_config())
@@ -382,6 +414,15 @@ def _is_perl_language_server_available() -> bool:
         return subprocess.run(["perl", "-MPerl::LanguageServer", "-e", "1"], capture_output=True, timeout=30, check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _php_has_openssl() -> bool:
+    """Whether the PHP installation has the openssl extension Phpactor's PHAR download needs."""
+    try:
+        completed_process = subprocess.run(["php", "-m"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "openssl" in {line.strip().lower() for line in completed_process.stdout.splitlines()}
 
 
 def _is_matlab_available() -> bool:
@@ -499,6 +540,12 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     if _sh.which("php") is None:
         result.append(LanguageServerId.PHP_PHPACTOR)
         result.append(LanguageServerId.PHP_PHPANTOM)
+    elif not _php_has_openssl() or (is_windows and is_ci):
+        # Phpactor downloads its PHAR over HTTPS, which requires PHP's openssl extension. And on
+        # the Windows runners its workspace indexer announces "Indexing workspace" and then makes
+        # no progress at all (measured: empty index 600s in, ~9s elsewhere), so every cross-file
+        # query there returns nothing.
+        result.append(LanguageServerId.PHP_PHPACTOR)
     if not is_clojure_cli_available():
         result.append(LanguageServerId.CLOJURE)
     if _sh.which("verible-verilog-ls") is None:
@@ -525,6 +572,8 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
         result.append(LanguageServerId.OCAML)
     if not _is_perl_language_server_available():  # perl ships with the OS; the LS module is the real signal
         result.append(LanguageServerId.PERL)
+    if _sh.which("jedi-language-server") is None:  # not a serena dependency; install with `pip install jedi-language-server`
+        result.append(LanguageServerId.PYTHON_JEDI)
     if _sh.which("deno") is None:  # deno bundles the language server (`deno lsp`); skip where the CLI is absent
         result.append(LanguageServerId.DENO)
 
