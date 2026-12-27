@@ -1049,7 +1049,7 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
                 log.warning(f"Project path {path} does not exist or no associated project configuration file found, skipping.")
                 continue
             if path.is_file():
-                path = cls._migrate_out_of_project_config_file(path)
+                path = instance._migrate_out_of_project_config_file(path)
                 if path is None:
                     continue
                 num_migrations += 1
@@ -1126,11 +1126,10 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
 
         return instance
 
-    @classmethod
-    def _migrate_out_of_project_config_file(cls, path: Path) -> Path | None:
+    def _migrate_out_of_project_config_file(self, path: Path) -> Path | None:
         """
         Migrates a legacy project configuration file (which is a YAML file containing the project root) to the
-        in-project configuration file (project.yml) inside the project root directory.
+        in-project configuration file (project.yml) at the configured project Serena folder location.
 
         :param path: the path to the legacy project configuration file
         :return: the project root path if the migration was successful, None otherwise.
@@ -1143,9 +1142,11 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
                 project_name = path.stem
                 with open(path, "a", encoding=SERENA_FILE_ENCODING) as f:
                     f.write(f"\nproject_name: {project_name}")
-            project_root = project_config_data["project_root"]
-            shutil.move(str(path), ProjectConfig.default_project_yml_path(project_root))
-            return Path(project_root).resolve()
+            project_root = Path(project_config_data["project_root"]).resolve()
+            target_path = Path(self.get_project_yml_location(project_root))
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(path), str(target_path))
+            return project_root
         except Exception as e:
             log.error(f"Error migrating configuration file: {e}")
             return None

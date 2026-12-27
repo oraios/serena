@@ -779,6 +779,28 @@ class TestSerenaConfigLoadSave:
         self.master_config_path.write_text("projects: []\nls_idle_shutdown_minutes: 15\n")
         assert SerenaConfig.from_config_file(generate_if_missing=False).ls_idle_shutdown_minutes == 15
 
+    def test_legacy_out_of_project_config_migration_respects_custom_serena_folder(self) -> None:
+        project_dir = self.test_dir / "legacy_proj"
+        project_dir.mkdir()
+        legacy_cfg = self.test_dir / "legacy_proj.yml"
+        legacy_cfg.write_text(f"project_root: {project_dir}\nlanguages: [python]\n", encoding="utf-8")
+
+        self.master_config_path.write_text(
+            f"project_serena_folder_location: $projectDir/.custom-serena\nprojects:\n  - {legacy_cfg}\n",
+            encoding="utf-8",
+        )
+
+        config = SerenaConfig.from_config_file(generate_if_missing=False)
+
+        custom_yml = project_dir / ".custom-serena" / "project.yml"
+        default_yml = project_dir / SERENA_MANAGED_DIR_NAME / "project.yml"
+        assert custom_yml.is_file()
+        assert not default_yml.exists()
+        assert not legacy_cfg.exists()
+        assert len(config.projects) == 1
+        assert Path(config.projects[0].project_root).resolve() == project_dir.resolve()
+        assert config.projects[0].project_config.project_name == "legacy_proj"
+
     def test_configured_auth_secret_is_preserved(self) -> None:
         # retain a user-provided secret across loading and migration
         self.master_config_path.write_text("projects: []\nauth_secret: custom-secret\n")
