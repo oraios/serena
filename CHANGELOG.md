@@ -42,6 +42,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Performance: the symbol caches were rewritten in full after every tool call that fetched new symbols,
     which takes noticeable time for large projects; they are now saved at most every 30 s, and always when
     language servers are stopped or restarted
+  - Remove legacy migration of direct project configuration file references in `serena_config.yml`. Entries in the
+    `projects` list must point to project directories. Serena skips file entries with a warning.
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
   - Fix: the Docker image entrypoint passed the container command unquoted, so arguments were word-split

@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Self, TypeVar
 from uuid import uuid4
 
-import yaml
 from filelock import FileLock
 from ruamel.yaml.comments import CommentedMap
 from sensai.util import logging
@@ -31,7 +30,6 @@ from serena.constants import (
     PROJECT_TEMPLATE_FILE,
     REPO_ROOT,
     SERENA_CONFIG_TEMPLATE_FILE,
-    SERENA_FILE_ENCODING,
     SERENA_MANAGED_DIR_NAME,
 )
 from serena.util.inspection import compute_language_server_support_composition
@@ -444,15 +442,6 @@ class ProjectConfig(SharedConfig, ModeSelectionDefinitionWithAddedModes):
             log.info("Waiting for asynchronous auto-generation of project configuration to complete ...")
             event.wait()
             log.info("Asynchronous auto-generation of project configuration completed.")
-
-    @classmethod
-    def default_project_yml_path(cls, project_root: str | Path) -> str:
-        """
-        :return: the default path to the project.yml file (inside ``$projectDir/.serena/``).
-            This is suitable as a fallback when no ``SerenaConfig`` is available to resolve
-            a potentially customised location.
-        """
-        return os.path.join(str(project_root), SERENA_MANAGED_DIR_NAME, cls.SERENA_PROJECT_FILE)
 
     @classmethod
     def _load_yaml_dict(
@@ -1041,18 +1030,16 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
         for path in loaded_commented_yaml["projects"] or []:
             path = Path(path).resolve()
             try:
-                path_exists = path.exists()
+                is_directory = path.is_dir()
             except OSError as e:
                 log.warning(f"Project path {path} is not accessible ({e}), skipping.")
                 continue
-            if not path_exists or (path.is_dir() and not os.path.isfile(instance.get_project_yml_location(str(path)))):
-                log.warning(f"Project path {path} does not exist or no associated project configuration file found, skipping.")
+            if not is_directory:
+                log.warning(f"Skipping project path {path}: expected an existing project directory.")
                 continue
-            if path.is_file():
-                path = cls._migrate_out_of_project_config_file(path)
-                if path is None:
-                    continue
-                num_migrations += 1
+            if not os.path.isfile(instance.get_project_yml_location(path)):
+                log.warning(f"No project configuration file found for {path}, skipping.")
+                continue
             try:
                 project_config = ProjectConfig.load(path, serena_config=instance)  # instance is sufficiently populated
             except Exception as e:
@@ -1125,30 +1112,6 @@ class SerenaConfig(SharedConfig, ModeSelectionDefinitionWithBaseModes):
             instance._save()
 
         return instance
-
-    @classmethod
-    def _migrate_out_of_project_config_file(cls, path: Path) -> Path | None:
-        """
-        Migrates a legacy project configuration file (which is a YAML file containing the project root) to the
-        in-project configuration file (project.yml) inside the project root directory.
-
-        :param path: the path to the legacy project configuration file
-        :return: the project root path if the migration was successful, None otherwise.
-        """
-        log.info(f"Found legacy project configuration file {path}, migrating to in-project configuration.")
-        try:
-            with open(path, encoding=SERENA_FILE_ENCODING) as f:
-                project_config_data = yaml.safe_load(f)
-            if "project_name" not in project_config_data:
-                project_name = path.stem
-                with open(path, "a", encoding=SERENA_FILE_ENCODING) as f:
-                    f.write(f"\nproject_name: {project_name}")
-            project_root = project_config_data["project_root"]
-            shutil.move(str(path), ProjectConfig.default_project_yml_path(project_root))
-            return Path(project_root).resolve()
-        except Exception as e:
-            log.error(f"Error migrating configuration file: {e}")
-            return None
 
     def set_builtin_language_backend(self, backend: BuiltinLanguageBackend) -> None:
         """
