@@ -398,7 +398,10 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
         def __init__(self, code_editor: "LanguageServerCodeEditor", file_uri: str, text_edits: list[ls_types.TextEdit]):
             self._code_editor = code_editor
             self._relative_path = code_editor._relative_path_from_uri(file_uri)
-            self._text_edits = text_edits
+            self._text_edits = list(text_edits)
+
+        def add_edits(self, text_edits: list[ls_types.TextEdit]) -> None:
+            self._text_edits.extend(text_edits)
 
         def apply(self) -> None:
             with self._code_editor.edited_file_context(self._relative_path) as edited_file:
@@ -418,17 +421,32 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
 
     def _workspace_edit_to_edit_operations(self, workspace_edit: ls_types.WorkspaceEdit) -> list["LanguageServerCodeEditor.EditOperation"]:
         operations: list[LanguageServerCodeEditor.EditOperation] = []
+        # Merge text edits targeting the same file within a batch so all edits are sorted and applied
+        # together against the original document coordinates, rather than shifting offsets across batches.
+        pending_text_edits: dict[str, LanguageServerCodeEditor.EditOperationFileTextEdits] = {}
+
+        def add_text_edits(uri: str, edits: list[ls_types.TextEdit]) -> None:
+            key = os.path.normcase(self._relative_path_from_uri(uri))
+            existing = pending_text_edits.get(key)
+            if existing is not None:
+                existing.add_edits(edits)
+            else:
+                op = self.EditOperationFileTextEdits(self, uri, edits)
+                pending_text_edits[key] = op
+                operations.append(op)
 
         if "changes" in workspace_edit:
             for uri, edits in workspace_edit["changes"].items():
-                operations.append(self.EditOperationFileTextEdits(self, uri, edits))
+                add_text_edits(uri, edits)
 
         if "documentChanges" in workspace_edit:
             for change in workspace_edit["documentChanges"]:
                 if "textDocument" in change and "edits" in change:
-                    operations.append(self.EditOperationFileTextEdits(self, change["textDocument"]["uri"], change["edits"]))
+                    add_text_edits(change["textDocument"]["uri"], change["edits"])
                 elif "kind" in change:
                     if change["kind"] == "rename":
+                        # Flush pending text edits so pre-rename and post-rename edits stay ordered around the rename.
+                        pending_text_edits.clear()
                         operations.append(self.EditOperationRenameFile(self, change["oldUri"], change["newUri"]))
                     else:
                         raise ValueError(f"Unhandled document change kind: {change}; Please report to Serena developers.")
