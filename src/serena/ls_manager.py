@@ -344,6 +344,9 @@ class LanguageServerManager:
         self._stopped.set()
         for ls in self._language_servers.values():
             self._stop_language_server(ls, save_cache=save_cache, timeout=timeout)
+        # The file change notifier references this manager. Avoid keeping
+        # large symbol caches alive until the cycle is collected.
+        self._language_servers = {}
 
     def save_all_caches(self) -> None:
         """

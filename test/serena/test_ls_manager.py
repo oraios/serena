@@ -1,7 +1,9 @@
+import gc
 import logging
 import subprocess
 import sys
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -179,6 +181,21 @@ def test_cache_is_saved_again_once_the_interval_has_passed(monkeypatch: pytest.M
     manager.save_all_caches_if_due()
 
     assert factory.created[0].cache_saves == 2
+
+
+def test_retiring_manager_releases_servers_after_saving_caches(python_project: Project) -> None:
+    manager, factory = _manager_with_one_server(python_project)
+    server = factory.created.pop()
+    reference = weakref.ref(server)
+
+    manager.shutdown(save_cache=True)
+
+    assert server.cache_saves == 1
+    assert not server.is_running()
+    del server
+    gc.collect()
+    assert reference() is None
+    assert manager.get_active_language_server_ids() == []
 
 
 def test_restart_saves_the_cache_of_the_replaced_server(python_project: Project) -> None:
