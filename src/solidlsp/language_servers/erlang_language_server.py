@@ -35,7 +35,7 @@ real function, type or macro name (unlike `@`, which is a legal atom character).
 # NOTE: after bumping the ELP version, re-run scripts/update_downloaded_dependency_hashes.py and
 # commit the resulting changes to src/solidlsp/resources/downloaded_dependency_hashes.json; a stale
 # hash database means unverified downloads locally and a CI failure.
-ELP_VERSION = "2026-08-10"
+ELP_VERSION = "2026-12-14"
 ELP_OTP_BUILD = "27.3"
 ELP_ALLOWED_HOSTS = (
     "github.com",

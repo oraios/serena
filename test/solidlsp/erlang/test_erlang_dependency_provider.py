@@ -19,11 +19,11 @@ ELP_ALLOWED_HOSTS = ("github.com", "release-assets.githubusercontent.com", "obje
 
 # SHA256 of the pinned release assets, kept in src/solidlsp/resources/downloaded_dependency_hashes.json
 ELP_ASSET_SHA256_BY_PLATFORM_ID: dict[PlatformId, str] = {
-    PlatformId.LINUX_x64: "c0e672a8381b5ea787e94a872847567b10d9b4d0053ca1148f4b236f61af3c63",
-    PlatformId.LINUX_arm64: "0af71bd62e95998b7e57edd2083141b60edab51d0a2da988e6e71abb88cd3f34",
-    PlatformId.OSX_x64: "d7c739a6b23ba7bfc0fc8481619ec55e41257d08cb7aa8b16499fb4c4f5e38e2",
-    PlatformId.OSX_arm64: "7317a9934edc411e94392d5cc720f2e0c18112e7959060678aaef4d6dacdd9f2",
-    PlatformId.WIN_x64: "6c4ed9ab76c9cbb2f6ae7b3a8dc06121a4ac6eda94d13bf7a638d3cb111b7f4e",
+    PlatformId.LINUX_x64: "aa6c2116e7d12960ea41f6166f2a5fbcaab328914ab01c52be3f1826030d01aa",
+    PlatformId.LINUX_arm64: "fd6e6aa58421e0eb45a595826de18b45e156ccc6b3cd6645e7c1d683c4385365",
+    PlatformId.OSX_x64: "b8423734ffd81100ee3b823aacd23a9289b0b2909796c1b3f2d19b2c19ca726e",
+    PlatformId.OSX_arm64: "f3540d21d093b7f9d9bf5f1bfaacb460ea816e8d38153df674645fc30e5e2064",
+    PlatformId.WIN_x64: "180d72a68f3389a6d626e7a70bd9ac1db91ca0b7a81aa575cdccbc2f779a326e",
 }
 
 

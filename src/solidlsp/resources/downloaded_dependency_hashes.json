@@ -45,5 +45,10 @@
   "https://github.com/LaunchCG/roslyn-vbnet-languageserver/releases/download/v1.1.0/roslyn-vbnet-osx-arm64.tar.gz": "d7db801deb2f1c11256e714d3fd82266a0226ad55e1223c9d100670df09cdaec",
   "https://github.com/LaunchCG/roslyn-vbnet-languageserver/releases/download/v1.1.0/roslyn-vbnet-linux-x64.tar.gz": "f09f10f5ca79a2860c18bebff613a15677d8b50b24e542df06d88d577ac2f451",
   "https://github.com/LaunchCG/roslyn-vbnet-languageserver/releases/download/v1.1.0/roslyn-vbnet-linux-arm64.tar.gz": "76bd9cf1e7b8c0a6d07b662304f20ee1d173450a861ac66ae7c533568fa2ebdd",
-  "https://github.com/1c-syntax/bsl-language-server/releases/download/v1.0.7/bsl-language-server-1.0.7-exec.jar": "9f62765edd344d66456da24c906eaf623a03c56e90e5aafee466200100909f64"
+  "https://github.com/1c-syntax/bsl-language-server/releases/download/v1.0.7/bsl-language-server-1.0.7-exec.jar": "9f62765edd344d66456da24c906eaf623a03c56e90e5aafee466200100909f64",
+  "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-linux-x86_64-unknown-linux-gnu-otp-27.3.tar.gz": "aa6c2116e7d12960ea41f6166f2a5fbcaab328914ab01c52be3f1826030d01aa",
+  "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-linux-aarch64-unknown-linux-gnu-otp-27.3.tar.gz": "fd6e6aa58421e0eb45a595826de18b45e156ccc6b3cd6645e7c1d683c4385365",
+  "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-macos-x86_64-apple-darwin-otp-27.3.tar.gz": "b8423734ffd81100ee3b823aacd23a9289b0b2909796c1b3f2d19b2c19ca726e",
+  "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-macos-aarch64-apple-darwin-otp-27.3.tar.gz": "f3540d21d093b7f9d9bf5f1bfaacb460ea816e8d38153df674645fc30e5e2064",
+  "https://github.com/WhatsApp/erlang-language-platform/releases/download/2026-12-14/elp-windows-x86_64-pc-windows-msvc-otp-27.3.tar.gz": "180d72a68f3389a6d626e7a70bd9ac1db91ca0b7a81aa575cdccbc2f779a326e"
 }
