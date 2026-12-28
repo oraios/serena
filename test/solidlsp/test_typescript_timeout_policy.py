@@ -398,6 +398,8 @@ class TestSvelteLanguageServerCompanionGuard:
         # conflicting typescript-key value: the timeout assertions below prove the svelte key wins
         ls._solidlsp_settings = _FakeSolidLSPSettings(ts_indexing_timeout=999.0)
         ls._ts_server = ts_server
+        # file discovery consults the ignore spec, which needs the full __init__
+        ls.is_ignored_path = lambda relative_path, **kwargs: False
         return ls
 
     def test_raises_when_companion_indexing_times_out(self, tmp_path) -> None:
