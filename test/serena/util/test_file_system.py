@@ -11,6 +11,37 @@ from serena.util import file_system
 from serena.util.file_system import GitignoreParser, GitignoreSpec, _escape_gitignore_path_component, match_path, write_file_atomic
 
 
+@pytest.mark.parametrize("scan", ["top_down", "bottom_up", "language_detection"])
+def test_recursive_directory_scans_keep_aliases_and_skip_cycles(tmp_path: Path, scan: str) -> None:
+    source = tmp_path / "source"
+    other = tmp_path / "other"
+    source.mkdir()
+    other.mkdir()
+    (source / "example.py").touch()
+    try:
+        (source / "forward").symlink_to(other, target_is_directory=True)
+        (other / "back").symlink_to(source, target_is_directory=True)
+        (tmp_path / "alias").symlink_to(source, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Symbolic links are unavailable: {exc}")
+
+    if scan == "language_detection":
+        result = file_system.scan_directory(str(tmp_path), recursive=True)
+        paths = result.files
+    else:
+        paths = [
+            entry.path
+            for _, _, files in file_system.walk_dir_entries(str(tmp_path), topdown=scan == "top_down", followlinks=True)
+            for entry in files
+        ]
+
+    assert {Path(path).relative_to(tmp_path).as_posix() for path in paths} == {
+        "source/example.py",
+        "alias/example.py",
+        "other/back/example.py",
+    }
+
+
 class TestWriteFileAtomic:
     """Regression tests for issue #1958: a plain ``open(path, "w")`` truncates the file before
     the new content is complete, so a crash, OOM kill, or disk-full error partway through the
