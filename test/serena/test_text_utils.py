@@ -11,6 +11,7 @@ from serena.util.text_utils import (
     search_files,
     search_text,
 )
+from solidlsp.ls_utils import DecodedFile
 
 
 class TestSearchText:
@@ -244,8 +245,9 @@ class MockFileProxy(FileProxy):
         self.relative_path = relative_path
         self.mock_reader = mock_reader
 
-    def get_contents(self) -> str:
-        return self.mock_reader(self.relative_path)
+    def read_file(self) -> DecodedFile:
+        contents = self.mock_reader(self.relative_path)
+        return DecodedFile(contents, False)
 
     def get_relative_path(self) -> str:
         return self.relative_path

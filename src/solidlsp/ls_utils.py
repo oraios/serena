@@ -479,6 +479,27 @@ class PathUtils:
         return None
 
 
+@dataclass(frozen=True)
+class DecodedFile:
+    """
+    Represents a decoded text file
+    """
+
+    text: str
+    """
+    the decoded file contents
+    """
+    used_fallback_encoding: bool
+    """
+    whether a fallback encoding was used to decode the file (because the project's main declared encoding
+    did not apply). The fallback decoding was inferred from file contents and may or may not be the file's
+    actual encoding.
+    
+    Note: When a fallback encoding has been used, it is not typically safe to write edited contents
+    back to the file.
+    """
+
+
 class FileUtils:
     """
     Utility functions for file operations.
@@ -497,13 +518,18 @@ class FileUtils:
 
         Raises FileNotFoundError if the file does not exist.
         """
+        return FileUtils.read_file_with_decoding_info(file_path, encoding).text
+
+    @staticmethod
+    def read_file_with_decoding_info(file_path: str, encoding: str) -> DecodedFile:
+        """Read a file and report whether decoding required the encoding fallback."""
         if not os.path.exists(file_path):
             log.error(f"Failed to read '{file_path}': File does not exist.")
             raise FileNotFoundError(f"File read '{file_path}' failed: File does not exist.")
         try:
             try:
                 with open(file_path, encoding=encoding) as inp_file:
-                    return inp_file.read()
+                    return DecodedFile(inp_file.read(), used_fallback_encoding=False)
             except UnicodeDecodeError as ude:
                 results = charset_normalizer.from_path(file_path)
                 match = results.best()
@@ -514,7 +540,7 @@ class FileUtils:
                     # Decoding the raw bytes bypasses the universal-newline translation that the
                     # open() call above applies, so normalize explicitly to keep both paths equivalent.
                     decoded = match.raw.decode(match.encoding)
-                    return decoded.replace("\r\n", "\n").replace("\r", "\n")
+                    return DecodedFile(decoded.replace("\r\n", "\n").replace("\r", "\n"), used_fallback_encoding=True)
                 raise ude
         except Exception as exc:
             log.error(f"Failed to read '{file_path}' with encoding '{encoding}': {exc}")

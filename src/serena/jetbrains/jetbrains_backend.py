@@ -7,6 +7,7 @@ from overrides import override
 from serena.code_editor import JetBrainsCodeEditor
 from serena.jetbrains import launch_coordinator
 from serena.language_backend import BuiltinLanguageBackend, LanguageBackend
+from solidlsp.ls_utils import DecodedFile
 
 from ..util.file_proxy import FileProxy, LocalProjectFileProxy
 from . import jetbrains_types as jb
@@ -99,11 +100,12 @@ class JetBrainsFileProxy(FileProxy):
         self._relative_path = relative_path
         self._project = project
 
-    def get_contents(self) -> str:
+    def read_file(self) -> DecodedFile:
         from serena.jetbrains.jetbrains_plugin_client import JetBrainsPluginClient
 
         client = JetBrainsPluginClient.from_project(self._project)
-        return client.read_file(self._relative_path)
+        text = client.read_file(self._relative_path)
+        return DecodedFile(text, False)
 
     def get_relative_path(self) -> str:
         return self._relative_path
