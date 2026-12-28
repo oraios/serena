@@ -180,6 +180,7 @@ included_optional_tools: []
 
 # fixed set of tools to use as the base tool set (if non-empty), replacing Serena's default set of tools.
 # This cannot be combined with non-empty excluded_tools or included_optional_tools.
+# Always include essential tools like "initial_instructions" and (unless using auto-activation) "activate_project".
 fixed_tools: []
 
 # list of APIs (facades or facade methods, e.g. "lsp" or "lsp.find_symbol") to be globally excluded from the REPL.
