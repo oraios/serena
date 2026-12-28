@@ -1,7 +1,7 @@
 import json
 import pickle
 from datetime import datetime, timedelta
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +23,38 @@ ToolUseCounter = PreToolUseRemindAboutSymbolicToolsHook.ToolUseCounter
 
 def _make_stdin(data: dict) -> StringIO:
     return StringIO(json.dumps(data))
+
+
+def _make_locale_stdin(data: dict, locale_encoding: str = "cp932") -> TextIOWrapper:
+    """Mimics sys.stdin of a process with a legacy ANSI locale while the client sends UTF-8 bytes."""
+    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    return TextIOWrapper(BytesIO(payload), encoding=locale_encoding)
+
+
+class TestHookStdinEncoding:
+    """The hook payload is JSON and therefore UTF-8, regardless of the locale of the hook process."""
+
+    def test_utf8_payload_is_not_decoded_with_the_locale_codec(self, tmp_path):
+        # "告" is E5 91 8A in UTF-8; under cp932 the 8A byte pairs with the following quote and swallows it
+        tool_input = {"needle": 'Assert.Equal("警告", result);', "repl": 'Assert.Equal("破損", actual);'}
+        payload = {
+            "session_id": "test-session-123",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "mcp_serena_replace_content",
+            "tool_input": tool_input,
+        }
+        with patch("sys.stdin", _make_locale_stdin(payload)), patch("serena.hooks.serena_home_dir", str(tmp_path)):
+            hook = PreToolUseRemindAboutSymbolicToolsHook(HookClient.VSCODE)
+        assert hook._input_data["tool_input"] == tool_input
+
+    @pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf"], ids=["no-bom", "bom"])
+    def test_bom_and_undecodable_bytes_do_not_break_the_hook(self, tmp_path, prefix):
+        raw = prefix + b'{"session_id": "s1", "tool_name": "grep", "tool_input": {"pattern": "a\xffb"}}'
+        stdin = TextIOWrapper(BytesIO(raw), encoding="cp932")
+        with patch("sys.stdin", stdin), patch("serena.hooks.serena_home_dir", str(tmp_path)):
+            hook = PreToolUseRemindAboutSymbolicToolsHook(HookClient.VSCODE)
+        assert hook._input_data["session_id"] == "s1"
+        assert hook._input_data["tool_input"]["pattern"].startswith("a")
 
 
 def _base_input(
