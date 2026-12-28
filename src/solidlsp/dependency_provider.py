@@ -1,10 +1,20 @@
+# SPDX-License-Identifier: MIT
+
+import json
 import logging
 import os
+import platform
 import shutil
+import tempfile
+import threading
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from os import PathLike
 
-from solidlsp.settings import SolidLSPSettings
+from solidlsp.ls_utils import FileUtils, is_running_in_ci
+from solidlsp.settings import SOLIDLSP_RESOURCES_DIR, SolidLSPSettings
+from solidlsp.util.subprocess_util import subprocess_run
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +53,14 @@ class LanguageServerDependencyProvider(ABC):
         """
         return {}
 
+    def install_dependencies(self) -> None:
+        """
+        Installs the dependencies whose installation is deferred until the language server is launched.
+
+        Dependencies that are installed while the launch command is created need no further installation,
+        so the default implementation does nothing.
+        """
+
 
 class LanguageServerDependencyProviderBaseCommand(LanguageServerDependencyProvider, ABC):
     """
@@ -77,8 +95,8 @@ class LanguageServerDependencyProviderBaseCommand(LanguageServerDependencyProvid
         :return: the extended command
         """
 
-    def create_launch_command(self) -> list[str]:
-        # obtain base command
+    def _get_custom_base_command(self) -> list[str] | None:
+        """Return a valid user-provided base command, or ``None`` for managed installation."""
         base_command = self._custom_settings.get("ls_base_cmd", None)
         if base_command is not None and not isinstance(base_command, list):
             log.warning("The 'ls_base_cmd' setting should be a list of strings. Ignoring the provided value: %s", base_command)
@@ -87,9 +105,14 @@ class LanguageServerDependencyProviderBaseCommand(LanguageServerDependencyProvid
             ls_path = self._custom_settings.get("ls_path", None)
             if ls_path is not None:
                 base_command = [ls_path]
-            else:
-                # default case: base command is constructed by the provider implementation
-                base_command = self._create_default_base_command()
+        return base_command
+
+    def create_launch_command(self) -> list[str]:
+        # obtain base command
+        base_command = self._get_custom_base_command()
+        if base_command is None:
+            # default case: base command is constructed by the provider implementation
+            base_command = self._create_default_base_command()
 
         # create launch command from base command
         ls_args = self._custom_settings.get("ls_args")
@@ -233,9 +256,164 @@ class LanguageServerDependencyProviderUvx(LanguageServerDependencyProviderBaseCo
 
         raise RuntimeError("Could not find 'uvx' or 'uv' in PATH. Install uv (https://docs.astral.sh/uv/).")
 
+    @staticmethod
+    def _find_uv_executable() -> str:
+        """Return the uv executable, including the directory next to a configured uvx."""
+        uv_path = shutil.which("uv")
+        if uv_path is not None:
+            return uv_path
+
+        uvx_path = os.environ.get("UVX") or "uvx"
+        uvx_path = shutil.which(uvx_path)
+        if uvx_path is not None:
+            candidate = os.path.join(os.path.dirname(uvx_path), "uv.exe" if platform.system() == "Windows" else "uv")
+            if os.path.isfile(candidate):
+                return candidate
+
+        raise RuntimeError("Could not find 'uv' in PATH. Install uv (https://docs.astral.sh/uv/).")
+
+    @classmethod
+    def _build_uv_tool_install_command(cls, package: str, version: str, python_version: str = DEFAULT_UVX_PYTHON_VERSION) -> list[str]:
+        """Build the command that persistently installs a pinned package as a uv tool."""
+        return [cls._find_uv_executable(), "tool", "install", "-p", python_version, f"{package}=={version}"]
+
     def _create_default_base_command(self):
         version = self._custom_settings.get(self._version_setting_key, self._default_version)
         return self._build_uvx_base_command(self._package, version, self._entrypoint)
 
     def _create_launch_command_from_base_command(self, base_command: list[str]) -> list[str]:
         return base_command + list(self._extra_args)
+
+    def install_dependencies(self) -> None:
+        """Materialize the pinned package so later uvx launches need no network access."""
+        if self._get_custom_base_command() is not None:
+            log.info("A custom launch command is configured for package '%s'; no dependencies to install", self._package)
+            return
+
+        version = self._custom_settings.get(self._version_setting_key, self._default_version)
+        cmd = self._build_uv_tool_install_command(self._package, version)
+        result = subprocess_run(cmd)
+        if result.returncode != 0:
+            raise RuntimeError(f"Installation of {self._package}=={version} failed: {result.stderr or result.stdout}")
+
+
+class DownloadedDependencyHashDatabase:
+    RESOURCE_FILE_NAME = "downloaded_dependency_hashes.json"
+    _instance: "DownloadedDependencyHashDatabase | None" = None
+    _instance_lock: threading.Lock = threading.Lock()
+
+    def __init__(self, _singleton: bool):
+        self._json_file = os.path.join(SOLIDLSP_RESOURCES_DIR, self.RESOURCE_FILE_NAME)
+        self._hashes = {}
+        if os.path.exists(self._json_file):
+            try:
+                with open(self._json_file, encoding="utf-8") as f:
+                    self._hashes = json.load(f)
+            except:
+                log.warning("Error loading %s", self._json_file, exc_info=True)
+
+    @classmethod
+    def get_instance(cls) -> "DownloadedDependencyHashDatabase":
+        if cls._instance is None:
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = DownloadedDependencyHashDatabase(True)
+        return cls._instance
+
+    def get_sha256(self, dep: "DownloadedDependency") -> str | None:
+        return self._hashes.get(dep.get_url())
+
+    class Updater:
+        def __init__(self, db: "DownloadedDependencyHashDatabase"):
+            self._db = db
+
+        def update(self, dep: "DownloadedDependency", force: bool = False) -> None:
+            """
+            :param dep: the dependency to update the hash for
+            :param force: whether to force an update even if the hash already exists
+            """
+            self._db._update(dep, force)
+
+    @contextmanager
+    def update_context(self) -> Iterator[Updater]:
+        try:
+            yield self.Updater(self)
+        finally:
+            self._save()
+
+    def _update(self, dep: "DownloadedDependency", force: bool = False) -> None:
+        if not force and dep.get_url() in self._hashes:
+            log.info("SHA256 for %s already exists, skipping update", dep.get_url())
+            return
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "downloaded_dependency")
+                log.info("Downloading %s for hash calculation", dep.get_url())
+                FileUtils.download_file(dep.get_url(), path)
+                sha = FileUtils.calculate_sha256(path)
+                log.info("SHA256 for %s: %s", dep.get_url(), sha)
+                self._hashes[dep.get_url()] = sha
+        except:
+            log.warning("Error updating hash for %s", dep.get_url(), exc_info=True)
+
+    def _save(self) -> None:
+        try:
+            with open(self._json_file, "w", encoding="utf-8") as f:
+                json.dump(self._hashes, f, indent=2)
+        except:
+            log.warning("Error saving %s", self._json_file, exc_info=True)
+
+
+class DownloadedDependency:
+    """
+    Represents a dependency that can be downloaded from a URL, optionally verified against a known SHA256 hash,
+    and optionally extracted if it is an archive.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        archive_type: FileUtils.ArchiveType | None = None,
+        allowed_hosts: Sequence[str] | None = None,
+        verified: bool = True,
+    ):
+        """
+        :param url: the URL of the file to be downloaded
+        :param archive_type: optional type of archive for the case where `url` points to an archive.
+            Use `None` or "binary" for a binary file (no extraction).
+        :param allowed_hosts: optional list of allowed hosts for the download URL
+        :param verified: whether to verify the downloaded file against a known SHA256 hash (if available).
+            If enabled and the hash for the URL is not known, will raise an exception in CI and issue a warning
+            in non-CI environments.
+        """
+        self._url = url
+        self._allowed_hosts = allowed_hosts
+        self._archive_type = archive_type if archive_type is not None else "binary"
+        self._verified = verified
+
+    def get_url(self) -> str:
+        return self._url
+
+    def download_to(self, target_path: str | PathLike) -> None:
+        """
+        Downloads the dependency to the specified target path.
+        If defined at construction, will apply hash verification and archive extraction.
+
+        :param target_path: the path to which the dependency should be downloaded (or extracted if applicable)
+        """
+        if not isinstance(target_path, str):
+            target_path = str(target_path)
+        if self._verified:
+            sha256 = DownloadedDependencyHashDatabase.get_instance().get_sha256(self)
+            if sha256 is None:
+                if is_running_in_ci():
+                    raise RuntimeError(
+                        f"No SHA256 hash found for {self._url}. "
+                        "Please update the hash database by running 'scripts/update_downloaded_dependency_hashes.py'."
+                    )
+                log.warning("No SHA256 hash found for %s. The downloaded file will not be verified.", self._url)
+        else:
+            sha256 = None
+        FileUtils.download_and_extract_archive_verified(
+            self._url, target_path, archive_type=self._archive_type, expected_sha256=sha256, allowed_hosts=self._allowed_hosts
+        )

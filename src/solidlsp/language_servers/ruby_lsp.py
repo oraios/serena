@@ -7,6 +7,7 @@ You can pass the following entries in ``ls_specific_settings["ruby"]``:
       Serena when no project-local or global ruby-lsp is already available
       (default: the bundled Serena version).
 """
+# SPDX-License-Identifier: MIT
 
 import json
 import logging
@@ -99,6 +100,13 @@ class RubyLsp(SolidLanguageServer):
         else:
             # Unix systems
             return shutil.which(executable_name)
+
+    def _get_language_id_for_file(self, relative_file_path: str) -> str:
+        # ruby-lsp parses a document by its language id: an ERB template sent as "ruby" is read as
+        # plain Ruby, where every HTML `class=` attribute opens a class that never closes.
+        if relative_file_path.endswith(".erb"):
+            return "erb"
+        return super()._get_language_id_for_file(relative_file_path)
 
     @staticmethod
     def _setup_runtime_dependencies(

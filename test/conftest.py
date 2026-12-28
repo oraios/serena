@@ -1,4 +1,4 @@
-import logging
+import logging as std_logging
 import os
 import platform
 import re
@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 from _pytest.mark import Mark, MarkDecorator
-from sensai.util.logging import configure
+from sensai.util import logging
 
 from serena.agent import SerenaAgent
-from serena.config.serena_config import SerenaConfig, SerenaPaths
+from serena.config.serena_config import ProjectConfig, SerenaConfig, SerenaPaths
 from serena.constants import SERENA_MANAGED_DIR_NAME
 from serena.project import Project
 from serena.util.file_system import GitignoreParser
@@ -24,11 +24,49 @@ from solidlsp.settings import SolidLSPSettings
 
 from .solidlsp.clojure import is_clojure_cli_available
 from .solidlsp.elixir import EXPERT_UNAVAILABLE
-from .solidlsp.erlang import ERLANG_LS_UNAVAILABLE
+from .solidlsp.erlang import ERLANG_UNAVAILABLE
 
-configure(level=logging.INFO)
+PYTEST_LOG_LEVEL = logging.DEBUG
+
+logging.configure(level=PYTEST_LOG_LEVEL)
 
 log = logging.getLogger(__name__)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if os.getenv("PYCHARM_HOSTED") == "1":
+        config.option.patch_pycharm_diff = True
+
+
+@pytest.fixture(autouse=True)
+def _restore_root_logging() -> Iterator[None]:
+    """
+    Restore the root logger's handlers around every test.
+
+    Serena's CLI configures process-wide logging: `serena.cli` calls `logging.configure` (which
+    drops the handlers already installed, pytest's own capture handlers included) and attaches its
+    own stderr and file handlers to the root logger. Tests that invoke those commands in-process
+    through click's runner leave that state behind, and the leaked stderr handler is bound to the
+    capture stream pytest closes once the test ends. Every later record in the session then fails
+    inside the stale handler with `ValueError: I/O operation on closed file.`: the records are lost,
+    and the logging machinery prints a `--- Logging error ---` block whenever stderr happens to be
+    live, which is why CI output carried tracebacks that no test was responsible for.
+    """
+    root = std_logging.getLogger()
+    saved_handlers = list(root.handlers)
+    saved_level = root.level
+    yield
+    for handler in list(root.handlers):
+        if handler not in saved_handlers:
+            root.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
+    for handler in saved_handlers:
+        if handler not in root.handlers:
+            root.addHandler(handler)
+    root.setLevel(saved_level)
 
 
 @pytest.fixture(scope="session")
@@ -46,20 +84,24 @@ _LANGUAGE_REPO_ALIASES: dict[LanguageServerId, LanguageServerId] = {
     LanguageServerId.CPP_CCLS: LanguageServerId.CPP,
     LanguageServerId.PHP_PHPACTOR: LanguageServerId.PHP,
     LanguageServerId.PHP_PHPANTOM: LanguageServerId.PHP,
+    LanguageServerId.JULIA_FATOU: LanguageServerId.JULIA,
+    LanguageServerId.LUA_EMMYLUA: LanguageServerId.LUA,
     LanguageServerId.PYTHON_JEDI: LanguageServerId.PYTHON,
     LanguageServerId.PYTHON_BASEDPYRIGHT: LanguageServerId.PYTHON,
     LanguageServerId.PYTHON_TY: LanguageServerId.PYTHON,
     LanguageServerId.RUBY_SOLARGRAPH: LanguageServerId.RUBY,
     LanguageServerId.PYTHON_TY: LanguageServerId.PYTHON,
     LanguageServerId.PYTHON_PYREFLY: LanguageServerId.PYTHON,
+    LanguageServerId.TYPESCRIPT_TSGO: LanguageServerId.TYPESCRIPT,
 }
 
 PYTHON_LANGUAGE_BACKENDS = [LanguageServerId.PYTHON, LanguageServerId.PYTHON_TY, LanguageServerId.PYTHON_BASEDPYRIGHT]
+TYPESCRIPT_LANGUAGE_BACKENDS = [LanguageServerId.TYPESCRIPT, LanguageServerId.TYPESCRIPT_TSGO]
 
 
 def get_repo_path(language: LanguageServerId) -> Path:
-    repo_language = _LANGUAGE_REPO_ALIASES.get(language, language)
-    return Path(__file__).parent / "resources" / "repos" / repo_language / "test_repo"
+    ls_id = _LANGUAGE_REPO_ALIASES.get(language, language)
+    return Path(__file__).parent / "resources" / "repos" / ls_id.get_key() / "test_repo"
 
 
 def _create_ls(
@@ -131,7 +173,7 @@ def start_default_ls_context(ls_id: LanguageServerId) -> Iterator[SolidLanguageS
 
 
 def create_default_serena_config():
-    return SerenaConfig().with_headless_mode_overrides()
+    return SerenaConfig(log_level=PYTEST_LOG_LEVEL).with_headless_mode_overrides()
 
 
 def _create_default_project(ls_id: LanguageServerId, repo_root_override: str | None = None) -> Project:
@@ -210,7 +252,7 @@ def project(request: LanguageParamRequest, repo_root_override: str | None = None
 
     Example:
     ```
-    @pytest.mark.parametrize("project", [Language.PYTHON], indirect=True)
+    @pytest.mark.parametrize("project", [LanguageServerId.PYTHON], indirect=True)
     def test_python_project(project: Project) -> None:
         # Use the Python project to test something
         pass
@@ -238,6 +280,38 @@ def project_with_ls_context(ls_id: LanguageServerId, repo_root_override: str | N
     with project_context(ls_id, repo_root_override) as project:
         project.create_language_server_manager()
         yield project
+
+
+@contextmanager
+def project_with_explicit_ls_context(
+    ls_id: LanguageServerId, repo_root_override: str | None = None, ls_specific_settings: dict | None = None
+) -> Iterator[Project]:
+    """
+    Like :func:`project_with_ls_context`, but the project runs the GIVEN language server: ``project_with_ls_context``
+    loads the repo's own ``.serena/project.yml``, which for the Python test repo names ``python`` (pyright) whatever
+    backend the test asked for, so a test of a specific backend (``PYTHON_PYREFLY``, ``PYTHON_TY``) needs this one.
+    """
+    repo_path = str(get_repo_path(ls_id)) if repo_root_override is None else repo_root_override
+    project = Project(
+        project_root=repo_path,
+        project_config=ProjectConfig(
+            project_name=f"test_repo_{ls_id}",
+            language_servers=[ls_id],
+            ignored_paths=[],
+            excluded_tools=[],
+            read_only=False,
+            ignore_all_files_in_gitignore=True,
+            initial_prompt="",
+            encoding="utf-8",
+            ls_specific_settings=ls_specific_settings or {},
+        ),
+        serena_config=create_default_serena_config(),
+    )
+    try:
+        project.create_language_server_manager()
+        yield project
+    finally:
+        project.shutdown(timeout=5)
 
 
 @contextmanager
@@ -280,13 +354,16 @@ _LANGUAGE_PYTEST_MARKERS: dict[LanguageServerId, list[MarkDecorator | Mark]] = {
     LanguageServerId.CPP_CCLS: [pytest.mark.cpp],
     LanguageServerId.CUE: [pytest.mark.cue],
     LanguageServerId.CSHARP: [pytest.mark.csharp],
+    LanguageServerId.DENO: [pytest.mark.deno],
     LanguageServerId.FSHARP: [pytest.mark.fsharp],
     LanguageServerId.GO: [pytest.mark.go],
     LanguageServerId.HAXE: [pytest.mark.haxe],
     LanguageServerId.JAVA: [pytest.mark.java],
     LanguageServerId.KOTLIN: [pytest.mark.kotlin],
+    LanguageServerId.JULIA_FATOU: [pytest.mark.julia],
     LanguageServerId.LEAN4: [pytest.mark.lean4],
     LanguageServerId.LATEX: [pytest.mark.latex],
+    LanguageServerId.LUA_EMMYLUA: [pytest.mark.lua],
     LanguageServerId.MSL: [pytest.mark.msl],
     LanguageServerId.PHP: [pytest.mark.php],
     LanguageServerId.PHP_PHPACTOR: [pytest.mark.php],
@@ -299,11 +376,14 @@ _LANGUAGE_PYTEST_MARKERS: dict[LanguageServerId, list[MarkDecorator | Mark]] = {
     LanguageServerId.PYTHON_BASEDPYRIGHT: [pytest.mark.python],
     LanguageServerId.RUST: [pytest.mark.rust],
     LanguageServerId.TYPESCRIPT: [pytest.mark.typescript],
+    LanguageServerId.TYPESCRIPT_TSGO: [pytest.mark.typescript],
     LanguageServerId.BSL: [pytest.mark.bsl],
     LanguageServerId.SVELTE: [pytest.mark.svelte],
     LanguageServerId.ANGULAR: [pytest.mark.angular],
     LanguageServerId.HTML: [pytest.mark.html],
     LanguageServerId.SCSS: [pytest.mark.scss],
+    LanguageServerId.GRAPHQL: [pytest.mark.graphql],
+    LanguageServerId.ASTRO: [pytest.mark.astro],
 }
 
 
@@ -316,7 +396,7 @@ def get_pytest_markers(ls_id: LanguageServerId) -> list[MarkDecorator | Mark]:
     """
     return [
         *_LANGUAGE_PYTEST_MARKERS[ls_id],
-        pytest.mark.skipif(not language_server_tests_enabled(ls_id), reason=f"{ls_id.value} tests are disabled in this environment"),
+        pytest.mark.skipif(not language_server_tests_enabled(ls_id), reason=f"{ls_id.get_key()} tests are disabled in this environment"),
     ]
 
 
@@ -334,6 +414,15 @@ def _is_perl_language_server_available() -> bool:
         return subprocess.run(["perl", "-MPerl::LanguageServer", "-e", "1"], capture_output=True, timeout=30, check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _php_has_openssl() -> bool:
+    """Whether the PHP installation has the openssl extension Phpactor's PHAR download needs."""
+    try:
+        completed_process = subprocess.run(["php", "-m"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "openssl" in {line.strip().lower() for line in completed_process.stdout.splitlines()}
 
 
 def _is_matlab_available() -> bool:
@@ -415,10 +504,11 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     result: list[LanguageServerId] = []
 
     # === 1. Always disabled (flaky / broken everywhere) ===
-    result.append(LanguageServerId.BSL)  # 1C:Enterprise; niche and the tests are slow and flaky
     result.append(LanguageServerId.FSHARP)  # F# language server is currently unreliable
 
     # === 2. Disabled off-CI if the precondition is missing; expected to be present on CI ===
+    if _sh.which("java") is None and not is_ci:
+        result.append(LanguageServerId.BSL)
     if _sh.which("terraform") is None and not is_ci:
         result.append(LanguageServerId.TERRAFORM)
     if _sh.which("regal") is None and not is_ci:
@@ -430,6 +520,11 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     # catching a CI setup regression. On Windows/macOS CI (never installed) and off-CI without the binary it skips.
     if (_sh.which("qmlls6") is None and _sh.which("qmlls") is None) and not (is_ci and is_linux):
         result.append(LanguageServerId.QML)
+    # gleam is installed (see pytest.yml) on the Ubuntu other-langs CI batch. Same rationale as
+    # qmlls: a missing binary on Linux CI is NOT skipped (fails loudly on a CI setup regression);
+    # Windows/macOS CI and off-CI without the binary skip.
+    if _sh.which("gleam") is None and not (is_ci and is_linux):
+        result.append(LanguageServerId.GLEAM)
 
     # === 3. Disabled wherever the precondition is missing (including on CI) ===
     # 3a. Platform precondition: these language servers have no native Windows support.
@@ -445,13 +540,19 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     if _sh.which("php") is None:
         result.append(LanguageServerId.PHP_PHPACTOR)
         result.append(LanguageServerId.PHP_PHPANTOM)
+    elif not _php_has_openssl() or (is_windows and is_ci):
+        # Phpactor downloads its PHAR over HTTPS, which requires PHP's openssl extension. And on
+        # the Windows runners its workspace indexer announces "Indexing workspace" and then makes
+        # no progress at all (measured: empty index 600s in, ~9s elsewhere), so every cross-file
+        # query there returns nothing.
+        result.append(LanguageServerId.PHP_PHPACTOR)
     if not is_clojure_cli_available():
         result.append(LanguageServerId.CLOJURE)
     if _sh.which("verible-verilog-ls") is None:
         result.append(LanguageServerId.SYSTEMVERILOG)
     if not _is_matlab_available():
         result.append(LanguageServerId.MATLAB)
-    if ERLANG_LS_UNAVAILABLE:  # no Erlang-OTP / no rebar3 / Windows -- see test/solidlsp/erlang
+    if ERLANG_UNAVAILABLE:  # no Erlang/OTP / no rebar3 / unsupported platform -- see test/solidlsp/erlang
         result.append(LanguageServerId.ERLANG)
     if EXPERT_UNAVAILABLE:  # Elixir not installed -- see test/solidlsp/elixir
         result.append(LanguageServerId.ELIXIR)
@@ -471,12 +572,25 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
         result.append(LanguageServerId.OCAML)
     if not _is_perl_language_server_available():  # perl ships with the OS; the LS module is the real signal
         result.append(LanguageServerId.PERL)
+    if _sh.which("jedi-language-server") is None:  # not a serena dependency; install with `pip install jedi-language-server`
+        result.append(LanguageServerId.PYTHON_JEDI)
+    if _sh.which("deno") is None:  # deno bundles the language server (`deno lsp`); skip where the CLI is absent
+        result.append(LanguageServerId.DENO)
 
     # === 4. Enabled everywhere: every language NOT listed in this function (python, go, java, ...) ===
 
     # === 5. Disabled only on CI (works locally; too unstable/costly on the CI runners) ===
     if is_ci:
         result.append(LanguageServerId.KOTLIN)  # IntelliJ-based Kotlin LSP crashes on JVM restart under CI memory limits
+
+    # Disable Wolfram tests if WolframKernel is not available (checked with the same
+    # discovery logic used by the language server itself)
+    from solidlsp.language_servers.wolfram_language_server import _find_wolfram_kernel
+
+    try:
+        _find_wolfram_kernel()
+    except FileNotFoundError:
+        result.append(LanguageServerId.WOLFRAM)
 
     return result
 

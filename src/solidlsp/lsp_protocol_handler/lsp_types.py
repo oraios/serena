@@ -8,6 +8,7 @@
 """
 This file provides the Python types corresponding to the Typescript types defined in the language server protocol.
 """
+# SPDX-License-Identifier: MIT
 
 from enum import Enum, IntEnum, IntFlag
 from typing import Any, Literal, NotRequired, Union
@@ -181,6 +182,24 @@ class SymbolKind(IntEnum):
     @classmethod
     def _missing_(cls, value: Any) -> "SymbolKind":
         return cls.Unknown
+
+    @staticmethod
+    def is_container(kind: "SymbolKind") -> bool:
+        """Returns True if the symbol kind is a container (i.e. can have children)."""
+        return kind in {
+            SymbolKind.File,
+            SymbolKind.Module,
+            SymbolKind.Namespace,
+            SymbolKind.Package,
+            SymbolKind.Class,
+            SymbolKind.Method,
+            SymbolKind.Constructor,
+            SymbolKind.Enum,
+            SymbolKind.Interface,
+            SymbolKind.Function,
+            SymbolKind.Object,
+            SymbolKind.Struct,
+        }
 
 
 class SymbolTag(IntEnum):

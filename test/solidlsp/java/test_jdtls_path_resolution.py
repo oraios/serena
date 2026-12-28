@@ -9,6 +9,7 @@ mocked.
 
 from __future__ import annotations
 
+import logging
 import platform
 from pathlib import Path
 from unittest.mock import patch
@@ -21,6 +22,7 @@ from solidlsp.language_servers.eclipse_jdtls import (
     JDTLS_CONFIG_DIR_BY_PLATFORM,
     JDTLS_MIN_JDK_VERSION,
     EclipseJDTLS,
+    NullAnalysisMode,
     RuntimeDependencyPaths,
 )
 from solidlsp.ls_exceptions import SolidLSPException
@@ -301,32 +303,32 @@ class TestInspectJava:
             'openjdk version "21.0.10" 2026-01-20 LTS\n'
             "OpenJDK Runtime Environment Temurin-21.0.10+7 (build 21.0.10+7-LTS)\n"
         )
-        with patch("subprocess.run", return_value=self._fake_subprocess_result(stderr)):
+        with patch("solidlsp.language_servers.eclipse_jdtls.subprocess_run", return_value=self._fake_subprocess_result(stderr)):
             home, major = EclipseJDTLS.DependencyProvider._inspect_java("/usr/bin/java")
         assert home == "/Users/me/Library/Java/JavaVirtualMachines/temurin-21.0.10/Contents/Home"
         assert major == 21
 
     def test_parses_openjdk_17_output(self) -> None:
         stderr = 'Property settings:\n    java.home = /usr/lib/jvm/java-17-openjdk-amd64\nopenjdk version "17.0.5" 2023-10-17\n'
-        with patch("subprocess.run", return_value=self._fake_subprocess_result(stderr)):
+        with patch("solidlsp.language_servers.eclipse_jdtls.subprocess_run", return_value=self._fake_subprocess_result(stderr)):
             home, major = EclipseJDTLS.DependencyProvider._inspect_java("/usr/bin/java")
         assert home == "/usr/lib/jvm/java-17-openjdk-amd64"
         assert major == 17
 
     def test_raises_when_java_home_property_missing(self) -> None:
         stderr = 'java version "21.0.0"\n'
-        with patch("subprocess.run", return_value=self._fake_subprocess_result(stderr)):
+        with patch("solidlsp.language_servers.eclipse_jdtls.subprocess_run", return_value=self._fake_subprocess_result(stderr)):
             with pytest.raises(SolidLSPException, match="Could not parse java.home"):
                 EclipseJDTLS.DependencyProvider._inspect_java("/usr/bin/fakejava")
 
     def test_raises_when_version_string_missing(self) -> None:
         stderr = "    java.home = /opt/jdk\n"
-        with patch("subprocess.run", return_value=self._fake_subprocess_result(stderr)):
+        with patch("solidlsp.language_servers.eclipse_jdtls.subprocess_run", return_value=self._fake_subprocess_result(stderr)):
             with pytest.raises(SolidLSPException, match="Could not parse Java version"):
                 EclipseJDTLS.DependencyProvider._inspect_java("/usr/bin/fakejava")
 
     def test_raises_on_subprocess_error(self) -> None:
-        with patch("subprocess.run", side_effect=OSError("permission denied")):
+        with patch("solidlsp.language_servers.eclipse_jdtls.subprocess_run", side_effect=OSError("permission denied")):
             with pytest.raises(SolidLSPException, match="Failed to run"):
                 EclipseJDTLS.DependencyProvider._inspect_java("/nonexistent/java")
 
@@ -455,7 +457,7 @@ class TestSetupFromExistingInstall:
         (jdk / "bin" / "java").touch()
         return jdk
 
-    def test_happy_path_returns_runtime_paths_with_no_gradle_and_no_intellicode(
+    def test_happy_path_returns_runtime_paths_with_no_gradle(
         self, tmp_path: Path, jdtls_root: Path, lombok_jar: Path, custom_settings: SolidLSPSettings.CustomLSSettings
     ) -> None:
         jdk = self._fake_jdk(tmp_path)
@@ -465,8 +467,6 @@ class TestSetupFromExistingInstall:
                 result = EclipseJDTLS.DependencyProvider._setup_from_existing_install(str(jdtls_root), str(lombok_jar), custom_settings)
 
         assert result.gradle_path is None
-        assert result.intellicode_jar_path is None
-        assert result.intellisense_members_path is None
         assert result.lombok_jar_path == str(lombok_jar)
         assert result.jre_home_path == str(jdk)
         assert Path(result.jdtls_launcher_jar_path).name.startswith("org.eclipse.equinox.launcher_")
@@ -545,9 +545,7 @@ class TestComputeWorkspaceHash:
     UPSTREAM_LAUNCHER = "/opt/homebrew/Cellar/jdtls/1.50.0/libexec/plugins/org.eclipse.equinox.launcher_1.7.0.jar"
 
     def _initial_settings(self) -> "SolidLSPSettings.CustomLSSettings":
-        from solidlsp.language_servers.eclipse_jdtls import INITIAL_VSCODE_JAVA_VERSION
-
-        return SolidLSPSettings.CustomLSSettings({"vscode_java_version": INITIAL_VSCODE_JAVA_VERSION})
+        return SolidLSPSettings.CustomLSSettings({"vscode_java_version": EclipseJDTLS.DependencyProvider.INITIAL_VSCODE_JAVA_VERSION})
 
     def test_initial_default_mode_matches_pre_upstream_format(self) -> None:
         """Legacy carve-out: INITIAL default-mode hash MUST equal md5(repository_root_path)."""
@@ -773,3 +771,187 @@ class TestConfiguredRuntimesInitializeSettings:
 
         with pytest.raises(ValueError, match="requires at least a 'name' and a 'path' key"):
             server._create_base_initialize_params()
+
+
+class TestCustomJrePath:
+    def _make_provider(self, tmp_path: Path, settings: dict[str, object]) -> EclipseJDTLS.DependencyProvider:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        provider = object.__new__(EclipseJDTLS.DependencyProvider)
+        provider._custom_settings = SolidLSPSettings.CustomLSSettings(settings)
+        provider._solidlsp_settings = SolidLSPSettings(solidlsp_dir=str(tmp_path / "solidlsp"))
+        provider._repository_root_path = str(repo)
+        provider.runtime_dependency_paths = _make_runtime_dependency_paths(tmp_path / "runtime")
+        return provider
+
+    def test_custom_jre_replaces_bundled_executable_in_launch_command(self, tmp_path: Path) -> None:
+        custom_jre = tmp_path / "custom-jdk" / "bin" / _JAVA_EXE_NAME
+        custom_jre.parent.mkdir(parents=True)
+        custom_jre.touch()
+        custom_jre.chmod(0o755)
+        provider = self._make_provider(tmp_path, {"custom_jre_path": str(custom_jre)})
+
+        with patch.object(provider, "_inspect_java", return_value=(str(custom_jre.parent.parent), JDTLS_MIN_JDK_VERSION)):
+            command = provider.create_launch_command()
+
+        assert command[0] == str(custom_jre)
+        assert command[0] != provider.runtime_dependency_paths.jre_path
+
+    def test_custom_jre_sets_matching_java_home(self, tmp_path: Path) -> None:
+        custom_jre = tmp_path / "custom-jdk" / "bin" / _JAVA_EXE_NAME
+        custom_jre.parent.mkdir(parents=True)
+        custom_jre.touch()
+        custom_jre.chmod(0o755)
+        provider = self._make_provider(tmp_path, {"custom_jre_path": str(custom_jre)})
+
+        with patch.object(provider, "_inspect_java", return_value=(str(custom_jre.parent.parent), JDTLS_MIN_JDK_VERSION)):
+            assert provider.create_launch_command_env() == {
+                "syntaxserver": "false",
+                "JAVA_HOME": str(custom_jre.parent.parent),
+            }
+
+    @pytest.mark.skipif(platform.system() == "Windows", reason="creating symlinks requires elevated privileges on some Windows runners")
+    def test_custom_jre_uses_jvm_home_for_symlinked_locator(self, tmp_path: Path) -> None:
+        real_jre = tmp_path / "real-jdk" / "bin" / _JAVA_EXE_NAME
+        real_jre.parent.mkdir(parents=True)
+        real_jre.touch()
+        real_jre.chmod(0o755)
+        locator = tmp_path / "usr" / "bin" / _JAVA_EXE_NAME
+        locator.parent.mkdir(parents=True)
+        locator.symlink_to(real_jre)
+        provider = self._make_provider(tmp_path, {"custom_jre_path": str(locator)})
+
+        with patch.object(provider, "_inspect_java", return_value=(str(real_jre.parent.parent), JDTLS_MIN_JDK_VERSION)):
+            assert provider._resolve_jre_path() == str(real_jre)
+            assert provider.create_launch_command_env() == {
+                "syntaxserver": "false",
+                "JAVA_HOME": str(real_jre.parent.parent),
+            }
+
+    @pytest.mark.skipif(platform.system() == "Windows", reason="execute permission is not separately enforced by Windows os.access")
+    def test_custom_jre_path_must_be_executable(self, tmp_path: Path) -> None:
+        custom_jre = tmp_path / "custom-jdk" / "bin" / _JAVA_EXE_NAME
+        custom_jre.parent.mkdir(parents=True)
+        custom_jre.touch()
+        custom_jre.chmod(0o644)
+        provider = self._make_provider(tmp_path, {"custom_jre_path": str(custom_jre)})
+
+        with pytest.raises(SolidLSPException, match="custom_jre_path=.*not executable"):
+            provider.create_launch_command_env()
+
+    def test_custom_jre_path_rejects_old_jdk(self, tmp_path: Path) -> None:
+        custom_jre = tmp_path / "custom-jdk" / "bin" / _JAVA_EXE_NAME
+        custom_jre.parent.mkdir(parents=True)
+        custom_jre.touch()
+        custom_jre.chmod(0o755)
+        provider = self._make_provider(tmp_path, {"custom_jre_path": str(custom_jre)})
+
+        with patch.object(provider, "_inspect_java", return_value=(str(custom_jre.parent.parent), JDTLS_MIN_JDK_VERSION - 1)):
+            with pytest.raises(SolidLSPException, match="requires JDK"):
+                provider.create_launch_command_env()
+
+    def test_custom_jre_path_must_be_a_file(self, tmp_path: Path) -> None:
+        provider = self._make_provider(tmp_path, {"custom_jre_path": str(tmp_path / "missing" / _JAVA_EXE_NAME)})
+
+        with pytest.raises(SolidLSPException, match="does not exist or is not executable"):
+            provider.create_launch_command_env()
+
+
+# ----------------------------------------------------------------------------
+# _resolve_null_analysis_mode / `null_analysis_mode` initialize settings
+# ----------------------------------------------------------------------------
+
+
+def _null_analysis(initialize_params: dict) -> dict:
+    """
+    Return the JDT-LS ``java.compile.nullAnalysis`` block from initialize parameters.
+
+    :param initialize_params: JDTLS initialize-parameter payload.
+    :return: The null-analysis configuration block.
+    """
+    return initialize_params["initializationOptions"]["settings"]["java"]["compile"]["nullAnalysis"]
+
+
+class TestResolveNullAnalysisMode:
+    def test_defaults_to_automatic_when_unset(self, custom_settings: SolidLSPSettings.CustomLSSettings) -> None:
+        server = object.__new__(EclipseJDTLS)
+        server._custom_settings = custom_settings
+        assert server._resolve_null_analysis_mode() is NullAnalysisMode.AUTOMATIC
+
+    @pytest.mark.parametrize("mode", list(NullAnalysisMode), ids=lambda mode: mode.value)
+    def test_each_supported_mode_is_accepted(self, mode: NullAnalysisMode) -> None:
+        server = object.__new__(EclipseJDTLS)
+        server._custom_settings = SolidLSPSettings.CustomLSSettings({"null_analysis_mode": mode.value})
+        assert server._resolve_null_analysis_mode() is mode
+
+    @pytest.mark.parametrize(
+        "value",
+        ["enabled", "Automatic", "", None, 42],
+        ids=["unknown-mode", "wrong-case", "empty-string", "null", "non-string"],
+    )
+    def test_falls_back_to_automatic_and_warns_for_invalid_value(self, value: object, caplog: pytest.LogCaptureFixture) -> None:
+        """An unusable value must not prevent the language server from starting (see the `on_stale_lock`
+        precedent in the Scala language server); it degrades to the default mode with a warning.
+        """
+        server = object.__new__(EclipseJDTLS)
+        server._custom_settings = SolidLSPSettings.CustomLSSettings({"null_analysis_mode": value})
+
+        with caplog.at_level(logging.WARNING, logger="solidlsp.language_servers.eclipse_jdtls"):
+            assert server._resolve_null_analysis_mode() is NullAnalysisMode.AUTOMATIC
+
+        assert "null_analysis_mode" in caplog.text
+        assert repr(value) in caplog.text
+        # the warning must tell the user which values are valid and what is used instead
+        for mode in NullAnalysisMode:
+            assert mode.value in caplog.text
+
+
+class TestNullAnalysisModeInitializeSettings:
+    def test_defaults_to_automatic_when_unset(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        runtime_paths = _make_runtime_dependency_paths(tmp_path / "runtime")
+
+        server = _make_uninitialized_jdtls(repo, {}, runtime_paths)
+
+        assert _null_analysis(server._create_base_initialize_params())["mode"] == "automatic"
+
+    @pytest.mark.parametrize("mode", list(NullAnalysisMode), ids=lambda mode: mode.value)
+    def test_configured_mode_is_sent_to_jdtls(self, tmp_path: Path, mode: NullAnalysisMode) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        runtime_paths = _make_runtime_dependency_paths(tmp_path / "runtime")
+
+        server = _make_uninitialized_jdtls(repo, {"null_analysis_mode": mode.value}, runtime_paths)
+
+        assert _null_analysis(server._create_base_initialize_params())["mode"] == mode.value
+
+    def test_invalid_mode_falls_back_to_automatic_without_failing_startup(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        runtime_paths = _make_runtime_dependency_paths(tmp_path / "runtime")
+
+        server = _make_uninitialized_jdtls(repo, {"null_analysis_mode": "enabled"}, runtime_paths)
+
+        assert _null_analysis(server._create_base_initialize_params())["mode"] == "automatic"
+
+    @pytest.mark.parametrize("mode", list(NullAnalysisMode), ids=lambda mode: mode.value)
+    def test_annotation_lists_are_unaffected_by_the_mode(self, tmp_path: Path, mode: NullAnalysisMode) -> None:
+        """Only `mode` is configurable; the recognized nullability annotations stay as Serena ships them."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        runtime_paths = _make_runtime_dependency_paths(tmp_path / "runtime")
+
+        server = _make_uninitialized_jdtls(repo, {"null_analysis_mode": mode.value}, runtime_paths)
+
+        null_analysis = _null_analysis(server._create_base_initialize_params())
+        assert null_analysis["nonnull"] == [
+            "javax.annotation.Nonnull",
+            "org.eclipse.jdt.annotation.NonNull",
+            "org.springframework.lang.NonNull",
+        ]
+        assert null_analysis["nullable"] == [
+            "javax.annotation.Nullable",
+            "org.eclipse.jdt.annotation.Nullable",
+            "org.springframework.lang.Nullable",
+        ]

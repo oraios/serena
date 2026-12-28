@@ -2,6 +2,7 @@
 Vue Language Server implementation using @vue/language-server (Volar) with companion TypeScript LS.
 Operates in hybrid mode: Vue LS handles .vue files, TypeScript LS handles .ts/.js files.
 """
+# SPDX-License-Identifier: MIT
 
 import logging
 import os
@@ -36,17 +37,6 @@ log = logging.getLogger(__name__)
 
 class VueTypeScriptServer(TypeScriptLanguageServer):
     """TypeScript LS configured with @vue/typescript-plugin for Vue file support."""
-
-    @classmethod
-    @override
-    def get_language_server_id(cls) -> LanguageServerId:
-        """Return TYPESCRIPT since this is a TypeScript language server variant.
-
-        Note: VueTypeScriptServer is a companion server that uses TypeScript's language server
-        with the Vue TypeScript plugin. It reports as TYPESCRIPT to maintain compatibility
-        with the TypeScript language server infrastructure.
-        """
-        return LanguageServerId.TYPESCRIPT
 
     def get_source_fn_matcher(self) -> FilenameMatcher:
         # must override with Vue-specific matcher to ensure .vue files are included (as they can be discovered via references,
@@ -86,9 +76,13 @@ class VueTypeScriptServer(TypeScriptLanguageServer):
         ext = os.path.splitext(relative_file_path)[1].lower()
         if ext == ".vue":
             return "vue"
-        elif ext in (".ts", ".tsx", ".mts", ".cts"):
+        elif ext == ".tsx":
+            return "typescriptreact"
+        elif ext == ".jsx":
+            return "javascriptreact"
+        elif ext in (".ts", ".mts", ".cts"):
             return "typescript"
-        elif ext in (".js", ".jsx", ".mjs", ".cjs"):
+        elif ext in (".js", ".mjs", ".cjs"):
             return "javascript"
         else:
             return "typescript"
@@ -119,6 +113,10 @@ class VueTypeScriptServer(TypeScriptLanguageServer):
             self._ls_resources_dir,
             self._explicit_ts_ls_executable,
         )
+
+    @override
+    def _get_pinned_tsdk_path(self) -> str:
+        return self._custom_tsdk_path
 
     @override
     def _create_base_initialize_params(self) -> dict:
@@ -167,6 +165,10 @@ class VueLanguageServer(SolidLanguageServer):
     TS_SERVER_READY_TIMEOUT = 5.0
     VUE_SERVER_READY_TIMEOUT = 3.0
 
+    @classmethod
+    def supports_implementation_request(cls) -> bool:
+        return True
+
     def __init__(self, config: LanguageServerConfig, repository_root_path: str, solidlsp_settings: SolidLSPSettings):
         vue_lsp_executable_path, self.tsdk_path, self._ts_ls_cmd = self._setup_runtime_dependencies(config, solidlsp_settings)
         self._vue_ls_dir = os.path.join(self.ls_resources_dir(solidlsp_settings), "vue-lsp")
@@ -176,6 +178,7 @@ class VueLanguageServer(SolidLanguageServer):
             ProcessLaunchInfo(cmd=vue_lsp_executable_path, cwd=repository_root_path),
             "vue",
             solidlsp_settings,
+            cache_version_raw_document_symbols=2,
         )
         self.server_ready = threading.Event()
         self.initialize_searcher_command_available = threading.Event()
@@ -242,9 +245,13 @@ class VueLanguageServer(SolidLanguageServer):
         ext = os.path.splitext(relative_file_path)[1].lower()
         if ext == ".vue":
             return "vue"
-        elif ext in (".ts", ".tsx", ".mts", ".cts"):
+        elif ext == ".tsx":
+            return "typescriptreact"
+        elif ext == ".jsx":
+            return "javascriptreact"
+        elif ext in (".ts", ".mts", ".cts"):
             return "typescript"
-        elif ext in (".js", ".jsx", ".mjs", ".cjs"):
+        elif ext in (".js", ".mjs", ".cjs"):
             return "javascript"
         else:
             return "vue"
@@ -260,7 +267,7 @@ class VueLanguageServer(SolidLanguageServer):
         for vue_file in repo_path.rglob("*.vue"):
             try:
                 relative_path = str(vue_file.relative_to(repo_path))
-                if "node_modules" not in relative_path and not relative_path.startswith("."):
+                if not relative_path.startswith(".") and not self.is_ignored_path(relative_path):
                     vue_files.append(relative_path)
             except Exception as e:
                 log.debug(f"Error processing Vue file {vue_file}: {e}")
@@ -444,6 +451,13 @@ class VueLanguageServer(SolidLanguageServer):
         assert self._ts_server is not None
         with self._ts_server.open_file(relative_file_path):
             return self._ts_server.request_definition(relative_file_path, line, column)
+
+    @override
+    def request_implementation(self, relative_file_path: str, line: int, column: int) -> list[ls_types.Location]:
+        self._ensure_ls_operational()
+        assert self._ts_server is not None
+        with self._ts_server.open_file(relative_file_path):
+            return self._ts_server.request_implementation(relative_file_path, line, column)
 
     @override
     def request_rename_symbol_edit(self, relative_file_path: str, line: int, column: int, new_name: str) -> ls_types.WorkspaceEdit | None:
@@ -868,7 +882,7 @@ class VueLanguageServer(SolidLanguageServer):
         return prefer_non_node_modules_definition(definitions)
 
     @override
-    def _request_document_symbols(
+    def _request_raw_document_symbols(
         self, relative_file_path: str, file_data: LSPFileBuffer | None
     ) -> list[SymbolInformation] | list[DocumentSymbol] | None:
         """
@@ -883,7 +897,7 @@ class VueLanguageServer(SolidLanguageServer):
         We filter out Property symbols that have a matching Variable with the same name
         at a different location (the definition), keeping only the definition.
         """
-        symbols = super()._request_document_symbols(relative_file_path, file_data)
+        symbols = super()._request_raw_document_symbols(relative_file_path, file_data)
 
         if symbols is None or len(symbols) == 0:
             return symbols

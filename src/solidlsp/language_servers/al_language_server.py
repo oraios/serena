@@ -4,6 +4,7 @@ You can pass the following entries in ``ls_specific_settings["al"]``:
     - al_extension_version: Override the pinned AL VS Code extension version
       downloaded by Serena (default: the bundled Serena version).
 """
+# SPDX-License-Identifier: MIT
 
 import logging
 import os
@@ -19,7 +20,7 @@ from solidlsp import ls_types
 from solidlsp.language_servers.common import quote_windows_path
 from solidlsp.ls import DocumentSymbols, LSPFileBuffer, RawDocumentSymbol, SolidLanguageServer
 from solidlsp.ls_config import LanguageServerConfig, LanguageServerId
-from solidlsp.ls_types import SymbolKind, UnifiedSymbolInformation
+from solidlsp.ls_types import SymbolKind
 from solidlsp.ls_utils import FileUtils
 from solidlsp.lsp_protocol_handler.lsp_types import Definition, DefinitionParams, LocationLink
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
@@ -34,6 +35,9 @@ INITIAL_AL_EXTENSION_VERSION = "18.0.2242655"
 INITIAL_AL_EXTENSION_SHA256 = "3971995e61a59dc4fcce4a65053072a67991ed624a16635c4f2911f12564b2b9"
 DEFAULT_AL_EXTENSION_VERSION = "18.0.2242655"
 DEFAULT_AL_EXTENSION_SHA256 = "3971995e61a59dc4fcce4a65053072a67991ed624a16635c4f2911f12564b2b9"
+
+# Base name of the language server executable within the extension; on Windows it is suffixed with ".exe"
+AL_HOST_EXECUTABLE_NAME = "Microsoft.Dynamics.Nav.EditorServices.Host"
 
 
 def _al_extension_sha(version: str) -> str | None:
@@ -187,10 +191,8 @@ class ALLanguageServer(SolidLanguageServer):
         3. Configures executable permissions on Unix systems
         4. Returns the properly formatted command string
 
-        The AL Language Server executable is located in different paths based on the platform:
-        - Windows: bin/win32/Microsoft.Dynamics.Nav.EditorServices.Host.exe
-        - Linux: bin/linux/Microsoft.Dynamics.Nav.EditorServices.Host
-        - macOS: bin/darwin/Microsoft.Dynamics.Nav.EditorServices.Host
+        The executable lives in the extension's `bin` directory, whose internal layout depends on
+        the extension version; see `_get_executable_path_candidates`.
         """
         system = platform.system()
 
@@ -208,11 +210,12 @@ class ALLanguageServer(SolidLanguageServer):
                 "3. Ensure internet connection for automatic download"
             )
 
-        # Build executable path based on platform
-        executable_path = cls._get_executable_path(extension_path, system)
+        # Build the executable path, tolerating the layouts of the different extension versions
+        candidates = cls._get_executable_path_candidates(extension_path, system)
+        executable_path = next((path for path in candidates if os.path.isfile(path)), None)
 
-        if not os.path.exists(executable_path):
-            raise RuntimeError(f"AL Language Server executable not found at: {executable_path}")
+        if executable_path is None:
+            raise RuntimeError("AL Language Server executable not found. Looked for:\n" + "\n".join(f"  - {path}" for path in candidates))
 
         # Prepare and return the executable command
         return cls._prepare_executable(executable_path, system)
@@ -288,26 +291,36 @@ class ALLanguageServer(SolidLanguageServer):
         return None
 
     @classmethod
-    def _get_executable_path(cls, extension_path: str, system: str) -> str:
+    def _get_executable_path_candidates(cls, extension_path: str, system: str) -> list[str]:
         """
-        Build platform-specific executable path.
+        Build the candidate paths of the language server executable for the given platform.
+
+        The AL extension has shipped the executable in two layouts: in the builds up to at least
+        18.0.2242655 it lies in a platform-specific subdirectory of `bin` (`bin/win32/...exe` on
+        Windows), whereas in build 18.0.2732683 the platform subdirectories are gone and it lies
+        directly in `bin`. Both are queried because the build that Serena downloads and the build
+        that the user has installed in VS Code need not be the same.
 
         Args:
             extension_path: Path to AL extension directory
             system: Operating system name
 
         Returns:
-            Full path to executable
+            Candidate paths to the executable, the platform subdirectory layout first
 
         """
         if system == "Windows":
-            return os.path.join(extension_path, "bin", "win32", "Microsoft.Dynamics.Nav.EditorServices.Host.exe")
+            platform_dir, executable_name = "win32", AL_HOST_EXECUTABLE_NAME + ".exe"
         elif system == "Linux":
-            return os.path.join(extension_path, "bin", "linux", "Microsoft.Dynamics.Nav.EditorServices.Host")
+            platform_dir, executable_name = "linux", AL_HOST_EXECUTABLE_NAME
         elif system == "Darwin":
-            return os.path.join(extension_path, "bin", "darwin", "Microsoft.Dynamics.Nav.EditorServices.Host")
+            platform_dir, executable_name = "darwin", AL_HOST_EXECUTABLE_NAME
         else:
             raise RuntimeError(f"Unsupported platform: {system}")
+        return [
+            os.path.join(extension_path, "bin", platform_dir, executable_name),
+            os.path.join(extension_path, "bin", executable_name),
+        ]
 
     @classmethod
     def _prepare_executable(cls, executable_path: str, system: str) -> str:
@@ -699,168 +712,6 @@ class ALLanguageServer(SolidLanguageServer):
         # Check parent class ignore list first, then AL-specific
         return super().is_ignored_dirname(dirname) or dirname in al_ignore_dirs
 
-    @override
-    def request_full_symbol_tree(self, within_relative_path: str | None = None) -> list[UnifiedSymbolInformation]:
-        """
-        Override to handle AL's requirement of opening files before requesting symbols.
-
-        The AL Language Server requires files to be explicitly opened via textDocument/didOpen
-        before it can provide meaningful symbols. Without this, it only returns directory symbols.
-        This is different from most language servers which can provide symbols for unopened files.
-
-        This method:
-        1. Scans the repository for all AL files (.al and .dal extensions)
-        2. Opens each file with the AL server
-        3. Requests symbols for each file
-        4. Combines all symbols into a hierarchical tree structure
-        5. Closes the files to free resources
-
-        Args:
-            within_relative_path: Restrict search to this file or directory path
-            include_body: Whether to include symbol body content
-
-        Returns:
-            Full symbol tree with all AL symbols from opened files organized by directory
-
-        """
-        log.debug("AL: Starting request_full_symbol_tree with file opening")
-
-        # Determine the root path for scanning
-        if within_relative_path is not None:
-            within_abs_path = os.path.join(self.repository_root_path, within_relative_path)
-            if not os.path.exists(within_abs_path):
-                raise FileNotFoundError(f"File or directory not found: {within_abs_path}")
-
-            if os.path.isfile(within_abs_path):
-                # Single file case - use parent class implementation
-                root_nodes = self.request_document_symbols(within_relative_path).root_symbols
-                return root_nodes
-
-            # Directory case - scan within this directory
-            scan_root = Path(within_abs_path)
-        else:
-            # Scan entire repository
-            scan_root = Path(self.repository_root_path)
-
-        # For AL, we always need to open files to get symbols
-        al_files = []
-
-        # Walk through the repository to find all AL files
-        for root, dirs, files in os.walk(scan_root):
-            # Skip ignored directories
-            dirs[:] = [d for d in dirs if not self.is_ignored_dirname(d)]
-
-            # Find AL files
-            for file in files:
-                if file.endswith((".al", ".dal")):
-                    file_path = Path(root) / file
-                    # Use forward slashes for consistent paths
-                    try:
-                        relative_path = str(file_path.relative_to(self.repository_root_path)).replace("\\", "/")
-                        al_files.append((file_path, relative_path))
-                    except ValueError:
-                        # File is outside repository root, skip it
-                        continue
-
-        log.debug(f"AL: Found {len(al_files)} AL files")
-
-        if not al_files:
-            log.warning("AL: No AL files found in repository")
-            return []
-
-        # Collect all symbols from all files
-        all_file_symbols: list[UnifiedSymbolInformation] = []
-
-        file_symbol: UnifiedSymbolInformation
-        for file_path, relative_path in al_files:
-            try:
-                # Use our overridden request_document_symbols which handles opening
-                log.debug(f"AL: Getting symbols for {relative_path}")
-                all_syms, root_syms = self.request_document_symbols(relative_path).get_all_symbols_and_roots()
-
-                if root_syms:
-                    # Create a file-level symbol containing the document symbols
-                    file_symbol = {
-                        "name": file_path.stem,  # Just the filename without extension
-                        "kind": SymbolKind.File,
-                        "children": root_syms,
-                        "location": {
-                            "uri": file_path.as_uri(),
-                            "relativePath": relative_path,
-                            "absolutePath": str(file_path),
-                            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
-                        },
-                    }
-                    all_file_symbols.append(file_symbol)
-                    log.debug(f"AL: Added {len(root_syms)} symbols from {relative_path}")
-                elif all_syms:
-                    # If we only got all_syms but not root, use all_syms
-                    file_symbol = {
-                        "name": file_path.stem,
-                        "kind": SymbolKind.File,
-                        "children": all_syms,
-                        "location": {
-                            "uri": file_path.as_uri(),
-                            "relativePath": relative_path,
-                            "absolutePath": str(file_path),
-                            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
-                        },
-                    }
-                    all_file_symbols.append(file_symbol)
-                    log.debug(f"AL: Added {len(all_syms)} symbols from {relative_path}")
-
-            except Exception as e:
-                log.warning(f"AL: Failed to get symbols for {relative_path}: {e}")
-
-        if all_file_symbols:
-            log.debug(f"AL: Returning symbols from {len(all_file_symbols)} files")
-
-            # Group files by directory
-            directory_structure: dict[str, list] = {}
-
-            for file_symbol in all_file_symbols:
-                rel_path = file_symbol["location"]["relativePath"]
-                assert rel_path is not None
-                path_parts = rel_path.split("/")
-
-                if len(path_parts) > 1:
-                    # File is in a subdirectory
-                    dir_path = "/".join(path_parts[:-1])
-                    if dir_path not in directory_structure:
-                        directory_structure[dir_path] = []
-                    directory_structure[dir_path].append(file_symbol)
-                else:
-                    # File is in root
-                    if "." not in directory_structure:
-                        directory_structure["."] = []
-                    directory_structure["."].append(file_symbol)
-
-            # Build hierarchical structure
-            result = []
-            repo_path = Path(self.repository_root_path)
-            for dir_path, file_symbols in directory_structure.items():
-                if dir_path == ".":
-                    # Root level files
-                    result.extend(file_symbols)
-                else:
-                    # Create directory symbol
-                    dir_symbol = {
-                        "name": Path(dir_path).name,
-                        "kind": SymbolKind.Package,  # Package/Directory
-                        "children": file_symbols,
-                        "location": {
-                            "relativePath": dir_path,
-                            "absolutePath": str(repo_path / dir_path),
-                            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
-                        },
-                    }
-                    result.append(dir_symbol)
-
-            return result
-        else:
-            log.warning("AL: No symbols found in any files")
-            return []
-
     # ===== Phase 1: Custom AL Command Implementations =====
 
     @override
@@ -992,25 +843,19 @@ class ALLanguageServer(SolidLanguageServer):
 
     @override
     def request_document_symbols(self, relative_file_path: str, file_buffer: LSPFileBuffer | None = None) -> DocumentSymbols:
-        """
-        Override to normalize AL symbol names by stripping object type and ID metadata.
-
-        AL Language Server returns symbol names with full object format like
-        'Table 50000 "TEST Customer"', but symbol names should be pure without metadata.
-        This follows the same pattern as Java LS which strips type information from names.
-
-        Metadata (object type, ID) is available via the hover LSP method when using
-        include_info=True in find_symbol.
-        """
-        # Normalize path separators for cross-platform compatibility (backslash → forward slash)
         relative_file_path = self._normalize_path(relative_file_path)
-
-        # Get symbols from parent implementation
-        document_symbols = super().request_document_symbols(relative_file_path, file_buffer=file_buffer)
-
-        return document_symbols
+        return super().request_document_symbols(relative_file_path, file_buffer=file_buffer)
 
     def _normalize_symbol_name(self, symbol: RawDocumentSymbol, relative_file_path: str) -> str:
+        # Override to normalize AL symbol names by stripping object type and ID metadata.
+        # IMPORTANT: Update _document_symbols_cache_fingerprint if this normalization logic changes.
+        #
+        # AL Language Server returns symbol names with full object format like
+        # 'Table 50000 "TEST Customer"', but symbol names should be pure without metadata.
+        # This follows the same pattern as Java LS which strips type information from names.
+        #
+        # Metadata (object type, ID) is available via the hover LSP method when using
+        # include_info=True in find_symbol.
         original_name = symbol["name"]
         normalized_name = self._extract_al_display_name(original_name)
 

@@ -2,6 +2,7 @@
 Provides Svelte-specific instantiation of the LanguageServer class using
 ``svelte-language-server`` from Svelte Language Tools.
 """
+# SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 
@@ -98,12 +99,6 @@ class SvelteTypeScriptServer(TypeScriptLanguageServer):
         self._explicit_ts_ls_executable = ts_ls_executable_path
         super().__init__(config, repository_root_path, solidlsp_settings)
 
-    @classmethod
-    @override
-    def get_language_server_id(cls) -> LanguageServerId:
-        """Return TYPESCRIPT; companion uses the TypeScript LS infrastructure."""
-        return LanguageServerId.TYPESCRIPT
-
     @override
     def get_source_fn_matcher(self) -> FilenameMatcher:
         # include .svelte so references returned by the plugin are not filtered out
@@ -123,9 +118,17 @@ class SvelteTypeScriptServer(TypeScriptLanguageServer):
         ext = os.path.splitext(relative_file_path)[1].lower()
         if ext in SVELTE_EXT:
             return "svelte"
+        if ext == ".tsx":
+            return "typescriptreact"
+        if ext == ".jsx":
+            return "javascriptreact"
         if ext in JS_EXT:
             return "javascript"
         return "typescript"
+
+    @override
+    def _get_pinned_tsdk_path(self) -> str:
+        return self._custom_tsdk_path
 
     @override
     def _create_base_initialize_params(self) -> dict:
@@ -477,7 +480,8 @@ class SvelteLanguageServer(SolidLanguageServer):
             if not uri:
                 return
             fb = self.open_file_buffers.get(uri)
-            if fb is None or fb.language_id not in ("typescript", "javascript"):
+            # Extension, not languageId: .tsx/.jsx open as typescriptreact/javascriptreact (#2066/#1436); `_is_ts_file` is this class's TS/JS source of truth.
+            if fb is None or not _is_ts_file(uri):
                 return
             changes = params.get("contentChanges")
             if changes is None:
@@ -592,7 +596,9 @@ class SvelteLanguageServer(SolidLanguageServer):
         self.server.on_request("workspace/applyEdit", workspace_apply_edit_handler)
         self.server.on_request("workspace/configuration", configuration_handler)
         self.server.on_request("workspace/diagnostic/refresh", do_nothing)
-        self.server.on_request("workspace/inlayHints/refresh", do_nothing)
+        # `inlayHint` is singular per the LSP spec; the previous `inlayHints`
+        # spelling matched no real request and was therefore never invoked.
+        self.server.on_request("workspace/inlayHint/refresh", do_nothing)
         self.server.on_request("workspace/semanticTokens/refresh", do_nothing)
         self._wrap_notify_send_for_ts_js_mirror()
         self.server.start()
@@ -632,30 +638,35 @@ class SvelteLanguageServer(SolidLanguageServer):
         super().stop(shutdown_timeout)
 
     @override
+    def can_open_in_ls(self, buffer: LSPFileBuffer) -> bool:
+        """Keep TS/JS documents on the companion server to preserve Svelte import diagnostics."""
+        return not _is_ts_file(buffer.uri)
+
+    @override
     def request_references(self, relative_file_path: str, line: int, column: int) -> list[ls_types.Location]:
         """Combine references from svelte LS and companion TS server.
 
         For .svelte files: svelte LS + ``$/getComponentReferences``.
         For .ts/.js files: companion TS server (svelte-plugin-aware) merged with
         svelte LS ``$/getFileReferences`` to maximise cross-file coverage.
-        Falls back to svelte-LS-only behaviour when companion is unavailable.
+        Returns only file-level references for TS/JS files if the companion is unavailable.
         """
-        symbol_refs = super().request_references(relative_file_path, line, column)
         normalize_helper = self.ReferencesLocationRequest(self, relative_file_path, line, column)
 
         if _is_ts_file(relative_file_path):
-            # augment with svelte LS file-level references
-            raw = self.server.send_request("$/getFileReferences", cast(Any, self._resolve_file_uri(relative_file_path)))
-            file_refs = normalize_helper.normalize_response(raw if isinstance(raw, list) else [])
-            symbol_refs = self._deduplicate_reference_locations(symbol_refs, file_refs)
-
-            # augment with companion TS server (typescript-svelte-plugin gives .svelte awareness)
+            # Opening a TS/JS document in svelteserver can invalidate its export snapshot.
+            # The file-level request needs only a URI and does not open the document.
+            symbol_refs = []
             if self._ts_server is not None:
                 with self._ts_server.open_file(relative_file_path):
-                    ts_refs = self._ts_server.request_references(relative_file_path, line, column)
-                symbol_refs = self._deduplicate_reference_locations(symbol_refs, ts_refs)
+                    symbol_refs = self._ts_server.request_references(relative_file_path, line, column)
 
-        elif _is_svelte_file(relative_file_path):
+            raw = self.server.send_request("$/getFileReferences", cast(Any, self._resolve_file_uri(relative_file_path)))
+            file_refs = normalize_helper.normalize_response(raw if isinstance(raw, list) else [])
+            return self._deduplicate_reference_locations(symbol_refs, file_refs)
+
+        symbol_refs = super().request_references(relative_file_path, line, column)
+        if _is_svelte_file(relative_file_path):
             raw = self.server.send_request("$/getComponentReferences", cast(Any, self._resolve_file_uri(relative_file_path)))
             comp_refs = normalize_helper.normalize_response(raw if isinstance(raw, list) else [])
             symbol_refs = self._deduplicate_reference_locations(symbol_refs, comp_refs)
@@ -719,6 +730,11 @@ class SvelteLanguageServer(SolidLanguageServer):
     @override
     def _get_language_id_for_file(self, relative_file_path: str) -> str:
         ext = os.path.splitext(relative_file_path)[1].lower()
+        # JSX must use *react language IDs (same as typescript_language_server / #1436)
+        if ext == ".tsx":
+            return "typescriptreact"
+        if ext == ".jsx":
+            return "javascriptreact"
         if ext in TS_EXT:
             return "typescript"
         if ext in JS_EXT:
