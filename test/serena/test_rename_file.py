@@ -69,6 +69,27 @@ def test_rename_python_module_updates_importers(ls_id: LanguageServerId) -> None
 
 @pytest.mark.parametrize(
     "ls_id",
+    [pytest.param(LanguageServerId.PYTHON_PYREFLY, marks=get_pytest_markers(LanguageServerId.PYTHON_PYREFLY), id="python_pyrefly")],
+)
+def test_a_rename_is_reported_as_file_change_events_and_not_polled_again(ls_id: LanguageServerId) -> None:
+    """
+    The move reaches the servers as a deletion and a creation when it happens, as a created file does, so the next
+    poll of the file system has nothing left to report. A script nobody imports is moved, so the rename edits no
+    other file whose change the poll would report.
+    """
+    with _editor_on_repo_copy(ls_id) as (editor, repo):
+        project = editor.project
+        assert project.ls_sync_file_system_changes() == 0  # the first poll records the baseline
+        old_rel, new_rel = os.path.join("scripts", "run_app.py"), os.path.join("scripts", "start_app.py")
+
+        editor.rename_file(old_rel, new_rel)
+
+        assert (repo / new_rel).is_file()
+        assert project.ls_sync_file_system_changes() == 0, "the move was already reported by rename_file"
+
+
+@pytest.mark.parametrize(
+    "ls_id",
     [pytest.param(LanguageServerId.TYPESCRIPT, marks=get_pytest_markers(LanguageServerId.TYPESCRIPT), id="typescript")],
 )
 def test_move_typescript_module_updates_importers(ls_id: LanguageServerId) -> None:

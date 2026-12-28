@@ -232,7 +232,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     dependents seen right after start-up, all 5 a few seconds later); in blocking mode the answer is complete,
     the index completing cancels the first request and Serena's existing retry re-asks. Like `rename_symbol`, the
     request waits until the server is ready for cross-file requests, so a rename issued while tsserver is still
-    loading the project does not miss importers.
+    loading the project does not miss importers. The move is reported to the language servers as a deletion and a
+    creation, as a file created through Serena is, so it reaches them under every file system sync strategy and the
+    next poll does not report it again.
 
 * General:
   - **Introducing the Serena REPL**:   

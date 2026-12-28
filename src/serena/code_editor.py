@@ -518,6 +518,13 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
         if os.path.exists(old_abs_path):
             self._move_file(old_abs_path, new_abs_path)
         lang_server.notify_did_rename_files(relative_path, new_relative_path)
+        # Report the move as file change events too, as a created file is reported: every managed server learns of it
+        # whatever the project's file system sync strategy, and the next poll does not report it a second time.
+        events = [
+            LanguageServerFileChangeEvent(relative_path, FileChangeType.Deleted),
+            LanguageServerFileChangeEvent(new_relative_path, FileChangeType.Created),
+        ]
+        self._symbol_retriever.get_ls_manager().send_project_file_events(events)
 
         if num_edited_files == 0:
             return (
