@@ -166,9 +166,10 @@ def scan_directory(
                                 )
                                 files.extend(sub_result.files)
                                 directories.extend(sub_result.directories)
-                except PermissionError as ex:
-                    # Skip files/directories that cannot be accessed due to permission issues
-                    log.debug(f"Skipping entry due to permission error: {entry.path}", exc_info=ex)
+                except (PermissionError, FileNotFoundError) as ex:
+                    # Skip files/directories that cannot be accessed (e.g. due to missing permissions or a broken junction).
+                    # Other errors are raised, because one of them ends the scan of a symlink cycle.
+                    log.debug(f"Skipping entry which cannot be accessed: {entry.path}", exc_info=ex)
                     continue
     except PermissionError as ex:
         # Skip the entire directory if it cannot be accessed
@@ -259,13 +260,23 @@ class GitignoreSpec:
     patterns: list[str] = field(default_factory=list)
     """List of patterns from the gitignore file.
     The patterns are adjusted based on the gitignore file location.
+    Invalid patterns (e.g. with a trailing backslash, which never match anything in git) are dropped.
     """
     pathspec: PathSpec = field(init=False)
     """Compiled PathSpec object for pattern matching."""
 
     def __post_init__(self) -> None:
-        """Initialize the PathSpec from patterns."""
-        self.pathspec = PathSpec.from_lines(pathspec.patterns.GitWildMatchPattern, self.patterns)
+        """Initialize the PathSpec from patterns, dropping invalid patterns."""
+        valid_patterns: list[str] = []
+        compiled_patterns: list[pathspec.Pattern] = []
+        for pattern in self.patterns:
+            try:
+                compiled_patterns.append(pathspec.patterns.GitWildMatchPattern(pattern))
+                valid_patterns.append(pattern)
+            except (ValueError, re.error) as ex:
+                log.warning("Skipping invalid pattern '%s' in %s: %s", pattern, self.file_path, ex)
+        self.patterns = valid_patterns
+        self.pathspec = PathSpec(compiled_patterns)
 
     def matches(self, relative_path: str) -> bool:
         """
@@ -314,7 +325,7 @@ class GitignoreParser:
     def _iter_gitignore_files(self, follow_symlinks: bool = False) -> Iterator[str]:
         """
         Iteratively discover .gitignore files in a top-down fashion, starting from the repository root.
-        Directory paths are skipped if they match any already loaded ignore patterns.
+        Directory paths are skipped if they match any already loaded ignore patterns or cannot be scanned.
 
         :return: an iterator yielding paths to .gitignore files (top-down)
         """
@@ -323,8 +334,10 @@ class GitignoreParser:
         def scan(abs_path: str | None) -> Iterator[str]:
             try:
                 entries = os.scandir(abs_path)
-            except PermissionError as ex:
-                log.debug(f"Skipping unreadable directory {abs_path}: {ex}")
+            except (PermissionError, FileNotFoundError) as ex:
+                # Besides missing permissions, this covers directories that were deleted in the meantime and
+                # broken junctions on Windows, whose entries look like those of ordinary directories.
+                log.debug(f"Skipping directory which cannot be scanned: {abs_path}", exc_info=ex)
                 return
             for entry in entries:
                 try:
@@ -332,11 +345,8 @@ class GitignoreParser:
                         queue.append(entry.path)
                     elif entry.is_file(follow_symlinks=follow_symlinks) and entry.name == ".gitignore":
                         yield entry.path
-                except PermissionError as ex:
-                    log.debug(f"Skipping entry due to permission error: {entry.path}", exc_info=ex)
-                    continue
-                except FileNotFoundError as ex:
-                    log.debug(f"Skipping entry due to file not found error (possibly a broken link): {entry.path}", exc_info=ex)
+                except (PermissionError, FileNotFoundError) as ex:
+                    log.debug(f"Skipping entry which cannot be accessed: {entry.path}", exc_info=ex)
                     continue
 
         while queue:
@@ -362,7 +372,8 @@ class GitignoreParser:
         :return: GitignoreSpec object for the gitignore patterns
         """
         try:
-            with open(gitignore_file_path, encoding="utf-8") as f:
+            # like git, skip a byte order mark, which would otherwise become part of the first pattern
+            with open(gitignore_file_path, encoding="utf-8-sig") as f:
                 content = f.read()
         except (OSError, UnicodeDecodeError):
             # If we can't read the file, return an empty spec
