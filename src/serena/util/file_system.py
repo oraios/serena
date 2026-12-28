@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 
 def write_file_atomic(path: str, content: str, *, encoding: str, newline: str | None = None) -> None:
-    """
+    r"""
     Write ``content`` to ``path`` atomically: the content is written to a temporary file in the
     same directory first, then swapped into place with ``os.replace``. A plain
     ``open(path, "w")`` is not atomic: it truncates the file before the new content is complete,
@@ -28,7 +28,7 @@ def write_file_atomic(path: str, content: str, *, encoding: str, newline: str | 
     ``path`` holding neither the old content nor the new one.
 
     :param path: the path to write to
-    :param content: the text content to write
+    :param content: the text content to write; its line breaks may be given as "\n" or "\r\n"
     :param encoding: the encoding to use for the write
     :param newline: passed through to the underlying ``open()`` call to control newline translation
     """
@@ -37,6 +37,10 @@ def write_file_atomic(path: str, content: str, *, encoding: str, newline: str | 
     # old content. Resolving first keeps this a drop-in replacement, and puts the temporary file in
     # the destination's real directory, which is where it has to be for the rename to be atomic.
     path = os.path.realpath(path)
+
+    # newline translation only replaces "\n", so it would turn an existing "\r\n" into "\r\r\n"
+    content = content.replace("\r\n", "\n")
+
     target_dir = os.path.dirname(path) or "."
     try:
         existing_mode: int | None = stat.S_IMODE(os.stat(path).st_mode)

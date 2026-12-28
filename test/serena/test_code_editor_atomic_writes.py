@@ -48,3 +48,16 @@ def test_save_respects_encoding_and_line_endings(file_editing_agent: SerenaAgent
     EditApi(file_editing_agent).replace_content("pkg/module.py", "old", "café", mode="literal")
 
     assert source.read_bytes() == "café\r\n".encode("latin-1")
+
+
+@pytest.mark.parametrize("line_ending, newline", [(LineEnding.CRLF, b"\r\n"), (LineEnding.LF, b"\n")])
+def test_save_applies_line_ending_to_crlf_input(
+    file_editing_agent: SerenaAgent, tmp_path: Path, line_ending: LineEnding, newline: bytes
+) -> None:
+    file_editing_agent.get_active_project_or_raise().line_ending = line_ending
+    source = tmp_path / "module.py"
+    source.write_bytes(b"def f():\n    return 1\n")
+
+    EditApi(file_editing_agent).replace_content("module.py", "    return 1", "    x = 1\r\n    return x", mode="literal")
+
+    assert source.read_bytes() == b"def f():\n    x = 1\n    return x\n".replace(b"\n", newline)
