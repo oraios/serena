@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""LanguageId mapping for .tsx/.jsx across Angular, Vue and Svelte adapters.
+"""LanguageId mapping for TypeScript and JavaScript files across the TypeScript, Angular, Vue and Svelte adapters.
 
 Regression guard for the same failure mode fixed for typescript-language-server in
 #1436: opening JSX with ``typescript``/``javascript`` makes the parser treat JSX as
@@ -18,12 +18,14 @@ import pytest
 
 from solidlsp.language_servers.angular_language_server import AngularLanguageServer, AngularTypeScriptServer
 from solidlsp.language_servers.svelte_language_server import SvelteLanguageServer, SvelteTypeScriptServer
+from solidlsp.language_servers.typescript_language_server import TypeScriptLanguageServer
 from solidlsp.language_servers.vue_language_server import VueLanguageServer, VueTypeScriptServer
 
 # Mapping methods may fall through to ``self.language_id`` for non-JSX extensions.
 _SELF = SimpleNamespace(language_id="svelte", repository_root_path="/tmp")
 
 _ADAPTORS = [
+    pytest.param(TypeScriptLanguageServer, id="typescript"),
     pytest.param(AngularTypeScriptServer, id="angular-ts-companion"),
     pytest.param(AngularLanguageServer, id="angular"),
     pytest.param(VueTypeScriptServer, id="vue-ts-companion"),
@@ -49,7 +51,8 @@ def test_jsx_uses_javascriptreact(server_cls) -> None:
 @pytest.mark.parametrize("server_cls", _ADAPTORS)
 def test_plain_ts_and_js_unchanged(server_cls) -> None:
     assert server_cls._get_language_id_for_file(_SELF, "mod.ts") == "typescript"
-    assert server_cls._get_language_id_for_file(_SELF, "mod.js") == "javascript"
+    for js_file in ("mod.js", "mod.mjs", "mod.cjs"):
+        assert server_cls._get_language_id_for_file(_SELF, js_file) == "javascript"
 
 
 @pytest.mark.parametrize(
