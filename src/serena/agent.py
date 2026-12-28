@@ -3,6 +3,7 @@ The Serena Model Context Protocol (MCP) Server
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import functools
 import json
 import multiprocessing
 import os
@@ -28,7 +29,7 @@ from sensai.util.string import ToStringMixin, dict_string, list_string
 
 from interprompt.jinja_template import JinjaTemplate
 from serena import serena_version
-from serena.analytics import RegisteredTokenCountEstimator, ToolUsageStats
+from serena.analytics import RegisteredTokenCountEstimator, ReplFacadeMethodUsageStats, ToolUsageStats
 from serena.config.context_mode import SerenaAgentContext, SerenaAgentMode
 from serena.config.serena_config import (
     AgentInterface,
@@ -79,7 +80,7 @@ from serena.util.inspection import iter_subclasses
 from serena.util.logging import MemoryLogHandler
 from solidlsp.ls_config import LanguageServerIdLike
 from solidlsp.util import subprocess_util
-from solidlsp.util.subprocess_util import terminate_process_tree_with_kill_fallback
+from solidlsp.util.subprocess_util import subprocess_run
 
 if TYPE_CHECKING:
     from serena.gui_log_viewer import GuiLogViewer
@@ -186,9 +187,18 @@ class ToolSet:
             if definition.is_fixed_tool_set():
                 tool_names = set()
                 for fixed_tool in definition.fixed_tools:
-                    fixed_tool = get_updated_tool_name(fixed_tool)
-                    if registry.check_valid_tool_name(fixed_tool, " (in fixed tools set)"):
-                        tool_names.add(fixed_tool)
+                    if is_marker(fixed_tool):
+                        marker_class = get_marker(fixed_tool)
+                        if marker_class is None:
+                            log.warning(f"Tool marker '{fixed_tool}' not found; skipping definition.")
+                            continue
+                        for reg_tool in registry.iter_registered_tools():
+                            if reg_tool.has_marker(marker_class):
+                                tool_names.add(reg_tool.tool_name)
+                    else:
+                        fixed_tool = get_updated_tool_name(fixed_tool)
+                        if registry.check_valid_tool_name(fixed_tool, " (in fixed tools set)"):
+                            tool_names.add(fixed_tool)
                 log.info(f"{definition} defined a fixed tool set with {len(tool_names)} tools: {', '.join(tool_names)}")
             else:
                 included_tools = []
@@ -438,7 +448,7 @@ class DashboardManager:
         def from_platform(cls) -> "DashboardManager.Mode":
             match platform.system():
                 case "Windows":
-                    return cls.WEBVIEW
+                    return cls.TRAY_MANAGER
                 case "Darwin":
                     return cls.TRAY_MANAGER
                 case _:
@@ -685,6 +695,7 @@ class SerenaAgent:
         token_count_estimator = RegisteredTokenCountEstimator[self.serena_config.token_count_estimator]
         log.info(f"Will record tool usage statistics with token count estimator: {token_count_estimator.name}.")
         self._tool_usage_stats = ToolUsageStats(token_count_estimator)
+        self._repl_facade_method_usage_stats = ReplFacadeMethodUsageStats()
 
         # log fundamental information
         log.info(
@@ -1365,13 +1376,14 @@ class SerenaAgent:
         """
         :return: the default list of facades provided by Serena itself, not including any language backend-specific facades
         """
+        stats = self._repl_facade_method_usage_stats
         return [
-            Facade.from_api(ConfigApi(self), api_scope),
-            Facade.from_api(FsApi(self), api_scope),
-            Facade.from_api(EditApi(self), api_scope),
-            Facade.from_api(MemoryApi(self), api_scope),
-            Facade.from_api(ShellApi(self), api_scope),
-            Facade.from_api(ExternalProjectsApi(self), api_scope, is_optional=True),
+            Facade.from_api(ConfigApi(self), api_scope, stats),
+            Facade.from_api(FsApi(self), api_scope, stats),
+            Facade.from_api(EditApi(self), api_scope, stats),
+            Facade.from_api(MemoryApi(self), api_scope, stats),
+            Facade.from_api(ShellApi(self), api_scope, stats),
+            Facade.from_api(ExternalProjectsApi(self), api_scope, stats, is_optional=True),
         ]
 
     def get_repl(self) -> SerenaRepl:
@@ -1393,8 +1405,14 @@ class SerenaAgent:
                 api_scope.process(NamedApiInclusionDefinition(name="Dashboard", excluded_apis=["cfg.open_dashboard"]))
 
             facades = self.create_default_facade_list(api_scope) + self._language_backend.create_facades(self, api_scope)
-            self._repl = SerenaRepl(facades, api_scope)
+            self._repl = SerenaRepl(facades, self._repl_facade_method_usage_stats)
         return self._repl
+
+    def get_repl_facade_method_usage_stats(self) -> ReplFacadeMethodUsageStats:
+        """
+        :return: the REPL facade method usage statistics for this agent
+        """
+        return self._repl_facade_method_usage_stats
 
     def issue_task(
         self, task: Callable[[], T], name: str | None = None, logged: bool = True, timeout: float | None = None
@@ -1409,7 +1427,7 @@ class SerenaAgent:
         :param timeout: the maximum time to wait for task completion in seconds, or None to wait indefinitely
         :return: the task object, through which the task's future result can be accessed
         """
-        return self._task_executor.issue_task(task, name=name, logged=logged, timeout=timeout)
+        return self._task_executor.issue_task(self._task_with_resource_usage_monitoring(task), name=name, logged=logged, timeout=timeout)
 
     def execute_task(self, task: Callable[[], T], name: str | None = None, logged: bool = True, timeout: float | None = None) -> T:
         """
@@ -1422,7 +1440,24 @@ class SerenaAgent:
         :param timeout: the maximum time to wait for task completion in seconds, or None to wait indefinitely
         :return: the result of the task execution
         """
-        return self._task_executor.execute_task(task, name=name, logged=logged, timeout=timeout)
+        return self._task_executor.execute_task(self._task_with_resource_usage_monitoring(task), name=name, logged=logged, timeout=timeout)
+
+    def _task_with_resource_usage_monitoring(self, task: Callable[[], T]) -> Callable[[], T]:
+        """
+        :param task: the task to wrap
+        :return: a task that monitors resource usage during execution to prevent idle shutdown of resources in use
+        """
+
+        @functools.wraps(task)
+        def wrapped_task() -> T:
+            ls_manager = self.get_language_server_manager()
+            if ls_manager is not None:
+                with ls_manager.in_use():
+                    return task()
+            else:
+                return task()
+
+        return wrapped_task
 
     def _task_completion_callback(self) -> None:
         """
@@ -1537,24 +1572,22 @@ class SerenaAgent:
         log.info(f"Running activation_command for project '{project.project_name}': {cmd}")
         try:
             with LogTime("Project activation command", logger=log):
-                p = subprocess.Popen(
-                    cmd,
-                    shell=True,
-                    cwd=project.project_root,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    **subprocess_util.subprocess_kwargs(),
-                )
                 try:
-                    _, stderr = p.communicate(timeout=timeout)
+                    p = subprocess_run(
+                        cmd,
+                        shell=True,
+                        cwd=project.project_root,
+                        timeout=timeout,
+                    )
                     if p.returncode != 0:
-                        log.error(f"activation_command for project '{project.project_name}' failed (exit {p.returncode}): {stderr.strip()}")
+                        log.error(
+                            f"activation_command for project '{project.project_name}' failed (exit {p.returncode}): {p.stderr.strip()}"
+                        )
                 except subprocess.TimeoutExpired:
                     log.error(
                         f"Activation_command for project '{project.project_name}' timed out after "
-                        f"{timeout}s; terminating process and continuing with backend initialisation."
+                        f"{timeout}s; continuing with backend initialisation."
                     )
-                    terminate_process_tree_with_kill_fallback(p, terminate_timeout=5.0, process_name="activation_command")
         except Exception:
             log.exception(f"Unexpected error running activation_command for project '{project.project_name}'")
 
