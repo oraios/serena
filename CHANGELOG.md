@@ -3,6 +3,8 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Add a `pi` context that relies on the Pi coding agent harness's built-in filesystem, editing, and shell tools
+    while retaining Serena's semantic code-navigation and memory tools
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
