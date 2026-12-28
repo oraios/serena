@@ -48,6 +48,7 @@ Some of the configurable settings include:
   * global ignore rules for project files and folders
   * logging settings
   * the set of trusted project paths
+  * the number of idle minutes after which Serena stops a language server
   * advanced settings specific to individual language servers (see [below](ls-specific-settings))
   * priorities of language servers, which affect auto-detection 
 
@@ -56,6 +57,22 @@ Some of the settings it contains can, however, be *extended* or *overridden* in 
 
 For detailed information on the parameters and possible settings, see the
 [template file](https://github.com/oraios/serena/blob/main/src/serena/resources/serena_config.template.yml).
+
+(ls-file-system-sync)=
+#### Notifying Language Servers of File Changes
+
+With the LSP backend, Serena normally scans the project's source files before symbolic operations and notifies
+the language server of changes made outside Serena. This keeps the server's index up to date after edits by
+another editor or agent, Git operations, and build steps.
+
+You can set `ls_file_system_sync_strategy` globally in `serena_config.yml` or per project in `project.yml` or
+the untracked `project.local.yml`. The project setting takes precedence over the global setting. Serena logs a
+warning for an invalid value and treats it as unset. If neither setting provides a valid strategy, Serena uses
+the recommended strategy, currently `full`.
+
+If files in your checkout only change through Serena, you can set the strategy to `none` to skip the scan.
+With this setting, the language server may return stale results after external changes until you restart
+or refresh it.
 
 (agent-interfaces)=
 #### Agent Interfaces
@@ -826,6 +843,7 @@ The following settings are supported for the Java language server:
 | `gradle_version` | `8.14.2` | (vscode-java mode only) Override the Gradle distribution version Serena downloads by default. |
 | `vscode_java_version` | `1.54.0-923` | (vscode-java mode only) Override the bundled `vscode-java` runtime bundle version Serena downloads by default. |
 | `lombok_show_generated` | `true` | Show Lombok-generated methods (`getX/setX`, `builder()`, `equals/hashCode/toString`, `withX`, fluent accessors) in `find_symbol`, `get_symbols_overview` and the symbol-edit tools. Set to `false` to restore the previous JDTLS default and hide the synthetic methods (e.g. when `@Data` classes pollute the outline with too many getters/setters). Requires JDTLS commit `b2d8952` / `vscode-java >= 1.53.0`; the bundled default already meets this. |
+| `null_analysis_mode` | `automatic` | How JDTLS handles null analysis (`java.compile.nullAnalysis.mode`), which drives the nullability diagnostics reported by `get_diagnostics_for_file`. `automatic` enables the required compiler options by itself once nullability annotations (`javax.annotation`, `org.eclipse.jdt.annotation`, `org.springframework.lang`) are on the classpath. `interactive` is JDTLS' own default: it asks the client before enabling those options, a prompt Serena never answers, so null analysis effectively stays off. `disabled` turns it off entirely — use this if nullability warnings are noise in your project, or to avoid the compiler-option changes `automatic` applies to the project. An unrecognized value logs a warning and falls back to `automatic`. The recognized annotations themselves are not configurable. |
 | `jdtls_xmx` | `3G` | Maximum heap size for the JDTLS server JVM. |
 | `jdtls_xms` | `100m` | Initial heap size for the JDTLS server JVM. |
 

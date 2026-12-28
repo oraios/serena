@@ -7,6 +7,7 @@ import os
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from serena.code_editor import LanguageServerCodeEditor
@@ -829,7 +830,9 @@ class LspApi(FacadeApi):
         symbol = symbol_retriever.find_unique(name_path_pattern, substring_matching=False, within_relative_path=relative_path)
         symbol_rel_path = symbol.relative_path
         assert symbol_rel_path is not None, f"Symbol {name_path_pattern} has no relative path, this is likely a bug."
-        assert symbol_rel_path == relative_path, f"Symbol {name_path_pattern} is not in the expected relative path {relative_path}."
+        assert Path(symbol_rel_path) == Path(relative_path), (
+            f"Symbol {name_path_pattern} is not in the expected relative path {relative_path}."
+        )
         symbol_name_path = symbol.get_name_path()
 
         # check for references
