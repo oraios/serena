@@ -146,6 +146,22 @@ def test_healthy_write_leaves_request_pending() -> None:
         raise AssertionError("healthy write should leave the request pending")
 
 
+def test_unanswered_request_identifies_server_method_and_id() -> None:
+    server = _server_with_failing_stdin(None)
+    server.set_request_timeout(0)
+    server.request_id = 42
+
+    with pytest.raises(TimeoutError) as exc:
+        server.send_request("textDocument/documentSymbol", {"textDocument": {"uri": "file:///private.py"}})
+
+    message = str(exc.value)
+    assert "timeout=0" in message
+    assert "server=python" in message
+    assert "method=textDocument/documentSymbol" in message
+    assert "id=42" in message
+    assert "private.py" not in message
+
+
 def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while not condition() and time.monotonic() < deadline:
