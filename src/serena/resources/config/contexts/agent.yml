@@ -1,7 +1,3 @@
-description: Agent context where the system prompt (initial instructions) are provided at startup
-prompt: |
-  You are running in an agent context.
+description: For custom agent integrations (e.g. Agno) where Serena is not used via MCP and the initial instructions are provided directly
 excluded_tools:
   - initial_instructions
-
-tool_description_overrides: {}
