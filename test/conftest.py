@@ -416,6 +416,15 @@ def _is_perl_language_server_available() -> bool:
         return False
 
 
+def _php_has_openssl() -> bool:
+    """Whether the PHP installation has the openssl extension Phpactor's PHAR download needs."""
+    try:
+        completed_process = subprocess.run(["php", "-m"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "openssl" in {line.strip().lower() for line in completed_process.stdout.splitlines()}
+
+
 def _is_matlab_available() -> bool:
     """Whether a MATLAB installation can be located (env var or a known install path)."""
     if os.environ.get("MATLAB_PATH") is not None:
@@ -531,6 +540,12 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
     if _sh.which("php") is None:
         result.append(LanguageServerId.PHP_PHPACTOR)
         result.append(LanguageServerId.PHP_PHPANTOM)
+    elif not _php_has_openssl() or (is_windows and is_ci):
+        # Phpactor downloads its PHAR over HTTPS, which requires PHP's openssl extension. And on
+        # the Windows runners its workspace indexer announces "Indexing workspace" and then makes
+        # no progress at all (measured: empty index 600s in, ~9s elsewhere), so every cross-file
+        # query there returns nothing.
+        result.append(LanguageServerId.PHP_PHPACTOR)
     if not is_clojure_cli_available():
         result.append(LanguageServerId.CLOJURE)
     if _sh.which("verible-verilog-ls") is None:
@@ -557,6 +572,8 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
         result.append(LanguageServerId.OCAML)
     if not _is_perl_language_server_available():  # perl ships with the OS; the LS module is the real signal
         result.append(LanguageServerId.PERL)
+    if _sh.which("jedi-language-server") is None:  # not a serena dependency; install with `pip install jedi-language-server`
+        result.append(LanguageServerId.PYTHON_JEDI)
     if _sh.which("deno") is None:  # deno bundles the language server (`deno lsp`); skip where the CLI is absent
         result.append(LanguageServerId.DENO)
 

@@ -989,7 +989,7 @@ class ProjectCommands(AutoRegisteringGroup):
                         f.write(f"{exception}\n")
                 click.echo(f"Failed to index {len(files_failed)} files, see:\n{log_file}")
         finally:
-            ls_mgr.stop_all()
+            ls_mgr.shutdown()
 
     @staticmethod
     @click.command(
@@ -1053,7 +1053,7 @@ class ProjectCommands(AutoRegisteringGroup):
             ls.save_cache()
             click.echo(f"Successfully indexed file '{file}', {len(symbols)} symbols saved to cache in {ls.cache_dir}.")
         finally:
-            ls_mgr.stop_all()
+            ls_mgr.shutdown()
 
     class _HealthCheckFailure(Exception):
         """
