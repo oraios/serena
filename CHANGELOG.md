@@ -142,6 +142,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Hooks:
   - Fix: `serena-hooks activate` prompted agents to call `activate_project` even when the server
     was already serving a single project and did not offer the tool (#2344)
+  - Fix: `remind` interpreted the body of a heredoc as part of the shell command, so writing a file with
+    `cat > notes.md <<EOF` could be denied as a code read if the text mentioned a source file
 
 * Dashboard:
   - Fix: the overview now recovers from a failed configuration poll even if the next successful response is unchanged (#2396).

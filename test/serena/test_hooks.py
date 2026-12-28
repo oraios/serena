@@ -435,6 +435,11 @@ class TestPreToolUseRemindAboutSerenaHook:
             ("cd src && cat README.md", False, True, False),
             ("ls | head -5", False, True, False),
             ("sed -i 's/foo/bar/' src/main.py", False, False, False),
+            ("cat > notes.md <<'EOF'\nRun main.py; grep the log.\nEOF", False, True, False),
+            ("cat <<-EOF > notes.md\n\tRun main.py\n\tEOF", False, True, False),
+            ("cat <<A <<B > notes.md\nmain.py\nA\nmain.py\nB", False, True, False),
+            ("cat > notes.md <<'EOF'\ntext\nEOF\ncat src/main.py", False, True, True),
+            ("cat src/main.py <<< text\ntext", False, True, True),
         ],
         ids=[
             "rg",
@@ -449,6 +454,11 @@ class TestPreToolUseRemindAboutSerenaHook:
             "markdown-cat-in-code-dir",
             "head-on-stdin",
             "sed-in-place-edit",
+            "heredoc-write",
+            "heredoc-indented-write",
+            "heredoc-multiple",
+            "heredoc-write-then-code-read",
+            "here-string-is-not-heredoc",
         ],
     )
     def test_native_shell_tool_commands_are_classified(

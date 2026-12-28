@@ -303,6 +303,7 @@ class PreToolUseRemindAboutSymbolicToolsHook(PreToolUseHook):
         _REDIRECTION_OPERATORS = frozenset((">", ">>", ">|", ">&", "&>", "&>>", "<", "<<", "<<<", "<&", "<>"))
         _PREFIX_COMMANDS = frozenset(("command", "env", "exec"))
         _ENV_ASSIGNMENT_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+        _HEREDOC_PATTERN = re.compile(r"(?<!<)<<(?P<dash>-?)[ \t]*(?P<quote>['\"]?)\\?(?P<delimiter>[\w.-]+)(?P=quote)")
 
         @dataclass(frozen=True)
         class Invocation:
@@ -316,10 +317,37 @@ class PreToolUseRemindAboutSymbolicToolsHook(PreToolUseHook):
 
         def __init__(self, command_line: str):
             self.invocations: list[PreToolUseRemindAboutSymbolicToolsHook.ShellCommandLine.Invocation] = []
-            for segment in self._split_into_simple_commands(self._tokenize(command_line)):
+            for segment in self._split_into_simple_commands(self._tokenize(self._remove_heredoc_bodies(command_line))):
                 invocation = self._create_invocation(segment)
                 if invocation is not None:
                     self.invocations.append(invocation)
+
+        @classmethod
+        def _remove_heredoc_bodies(cls, command_line: str) -> str:
+            """
+            :return: the command line with each heredoc body (including the closing delimiter) replaced by a command separator.
+                A heredoc without a closing delimiter is left unchanged.
+            """
+            lines = command_line.split("\n")
+            result: list[str] = []
+            index = 0
+            while index < len(lines):
+                line = lines[index]
+                result.append(line)
+                index += 1
+                body_start = index
+
+                # skip the bodies of all heredocs opened in this line, which follow each other in order
+                for match in cls._HEREDOC_PATTERN.finditer(line):
+                    for end in range(index, len(lines)):
+                        candidate = lines[end].lstrip("\t") if match.group("dash") else lines[end]
+                        if candidate == match.group("delimiter"):
+                            index = end + 1
+                            break
+
+                if index > body_start:
+                    result.append(";")
+            return "\n".join(result)
 
         @staticmethod
         def _tokenize(command_line: str) -> list[str]:
