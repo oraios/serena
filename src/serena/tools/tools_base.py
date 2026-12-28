@@ -312,7 +312,7 @@ class Tool(Component):
             try:
                 client_params = mcp_ctx.session.client_params
                 if client_params is not None:
-                    client_info = cast(Implementation, client_params.clientInfo)
+                    client_info = cast(Implementation, client_params.client_info)
                     client_str = client_info.title if client_info.title else client_info.name + " " + client_info.version
                     if client_str != self.get_last_tool_call_client_str():
                         log.debug(f"Updating client info: {client_info}")

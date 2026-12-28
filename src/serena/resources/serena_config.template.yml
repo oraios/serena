@@ -110,6 +110,11 @@ log_level: 20
 # This is useful for debugging language server issues.
 trace_lsp_communication: False
 
+# number of minutes a language server can be idle before it is stopped to free memory.
+# Serena restarts the server the next time it is needed, which can slow down that request.
+# Leave empty or set to 0 to disable idle shutdown. Can be overridden in project.yml.
+ls_idle_shutdown_minutes:
+
 # advanced configuration option allowing to configure language server-specific options.
 # Maps the language key to the options.
 # Have a look at the docstring of the constructors of the LS implementations within solidlsp (e.g., for C# or PHP) to see which options are available.
@@ -133,6 +138,16 @@ ls_specific_settings: {}
 # giving it a high priority of 3, while the default Python language server is fully excluded from
 # auto-detection with priority 0.
 ls_priorities:
+
+# strategy for synchronizing file-system changes made outside Serena with language servers.
+# Possible values:
+#  * unset: use the recommended strategy for reliable results (currently "full").
+#  * full: walk all project source files before symbolic operations and notify language servers of changes.
+#  * none: do not scan for file changes made outside Serena. Only use this for a checkout whose files
+#      are never changed or changed only through Serena; otherwise language-server results may become stale
+#      after editor, agent, git, shell or build operations.
+# This setting can be overridden on a per-project basis in project.yml or project.local.yml.
+ls_file_system_sync_strategy:
 
 # list of paths to ignore across all projects.
 # Same syntax as gitignore, so you can use * and **.

@@ -1,14 +1,25 @@
 """Tests for the mcp.py module in serena."""
 
+import asyncio
+import logging
+from concurrent.futures import Future
+from unittest.mock import MagicMock
+
 import pytest
+from mcp import Implementation
+from mcp.server.connection import Connection
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.tools.base import Tool as MCPTool
+from mcp.server.session import ServerSession
+from mcp.types import ClientCapabilities, InitializeRequestParams
 
 from serena.agent import Tool, ToolRegistry
 from serena.analytics import ReplFacadeMethodUsageStats
 from serena.config.context_mode import SerenaAgentContext
 from serena.mcp import SerenaMCPFactory
 from serena.repl.repl import SerenaRepl
+from serena.tools.tools_base import ToolMarkerDoesNotRequireActiveProject
 
 make_tool = SerenaMCPFactory.make_mcp_tool
 
@@ -310,3 +321,89 @@ def test_make_tool_all_tools(tool_class) -> None:
 
     # The description should be a string (either from docstring or default)
     assert isinstance(mcp_tool.description, str)
+
+
+@pytest.fixture
+def client_metadata_tool(monkeypatch: pytest.MonkeyPatch) -> Tool:
+    class ClientMetadataTool(Tool, ToolMarkerDoesNotRequireActiveProject):
+        def apply(self, text: str) -> str:
+            """Echo the supplied text.
+
+            :param text: the text to return
+            :return: the supplied text
+            """
+            return text
+
+    agent = MagicMock()
+    agent.get_context.return_value = SerenaAgentContext.load_default()
+    agent.get_active_tools.return_value.contains_tool_name.return_value = True
+    agent.serena_config.tool_timeout = 1
+    agent.get_language_server_manager.return_value = None
+
+    def issue_task(fn, **kwargs):
+        future = Future()
+        future.set_result(fn())
+        return future
+
+    agent.issue_task.side_effect = issue_task
+    monkeypatch.setattr(Tool, "_last_tool_call_client_str", None)
+    return ClientMetadataTool(agent)
+
+
+def _client_context(client: Implementation | None) -> Context:
+    protocol_version = "2025-11-25"
+    params = None
+    if client is not None:
+        params = InitializeRequestParams(
+            protocol_version=protocol_version,
+            capabilities=ClientCapabilities(),
+            client_info=client,
+        )
+    connection = Connection(MagicMock(), protocol_version=protocol_version, client_params=params)
+    session = ServerSession(MagicMock(), connection)
+    return Context(
+        request_context=ServerRequestContext(
+            session=session,
+            lifespan_context={},
+            protocol_version=protocol_version,
+            method="tools/call",
+            request_id=1,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [("Example Editor", "Example Editor"), (None, "example-client 1.2.3"), ("", "example-client 1.2.3")],
+)
+def test_client_metadata_from_mcp_call(
+    client_metadata_tool: Tool, caplog: pytest.LogCaptureFixture, title: str | None, expected: str
+) -> None:
+    context = _client_context(Implementation(name="example-client", version="1.2.3", title=title))
+    with caplog.at_level(logging.INFO, logger="serena.tools.tools_base"):
+        result = asyncio.run(make_tool(client_metadata_tool).run({"text": "unchanged"}, context))
+    assert result == "unchanged"
+    assert client_metadata_tool.get_last_tool_call_client_str() == expected
+    assert not any("Failed to get client info" in record.message for record in caplog.records)
+
+
+def test_client_metadata_updates_after_another_call(client_metadata_tool: Tool) -> None:
+    mcp_tool = make_tool(client_metadata_tool)
+    first = _client_context(Implementation(name="first-client", version="1"))
+    second = _client_context(Implementation(name="second-client", version="2"))
+    assert asyncio.run(mcp_tool.run({"text": "first"}, first)) == "first"
+    assert asyncio.run(mcp_tool.run({"text": "second"}, second)) == "second"
+    assert client_metadata_tool.get_last_tool_call_client_str() == "second-client 2"
+
+
+@pytest.mark.parametrize("with_context", [False, True])
+def test_client_metadata_without_client_preserves_previous_value(
+    client_metadata_tool: Tool, caplog: pytest.LogCaptureFixture, with_context: bool
+) -> None:
+    Tool.set_last_tool_call_client_str("previous-client 1")
+    context = _client_context(None) if with_context else None
+    with caplog.at_level(logging.INFO, logger="serena.tools.tools_base"):
+        result = client_metadata_tool.apply_ex(log_call=False, mcp_ctx=context, text="unchanged")
+    assert result == "unchanged"
+    assert client_metadata_tool.get_last_tool_call_client_str() == "previous-client 1"
+    assert not any("Failed to get client info" in record.message for record in caplog.records)

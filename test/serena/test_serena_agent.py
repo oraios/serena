@@ -17,6 +17,7 @@ from serena.agent import SerenaAgent
 from serena.analytics import RegisteredTokenCountEstimator, ToolUsageStats
 from serena.config.context_mode import SerenaAgentContext
 from serena.config.serena_config import AgentInterface, ProjectConfig, RegisteredProject, SerenaConfig
+from serena.ls_manager import LanguageServerManager
 from serena.lsp.lsp_diagnostics import DiagnosticsContext
 from serena.project import Project
 from serena.session import SessionRegistry
@@ -918,6 +919,23 @@ class TestSerenaAgent:
         """
         serena_config = SerenaConfig().with_headless_mode_overrides()
         SerenaAgent(project=project, serena_config=serena_config)
+
+    @pytest.mark.python
+    @pytest.mark.skipif(not language_server_tests_enabled(LanguageServerId.PYTHON), reason="python tests are disabled in this environment")
+    def test_language_servers_are_not_stopped_for_being_idle_while_a_task_is_executed(self, serena_config, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(LanguageServerManager, "_IDLE_CHECK_INTERVAL", 0.05)
+        serena_config.ls_idle_shutdown_minutes = 0.005
+        agent = SerenaAgent(project="test_repo_python", serena_config=serena_config)
+        agent.execute_task(lambda: None)
+        try:
+
+            def is_running_after_idle_period() -> bool:
+                time.sleep(1.0)
+                return next(agent.get_language_server_manager_or_raise().iter_running_language_servers(), None) is not None
+
+            assert agent.execute_task(is_running_after_idle_period)
+        finally:
+            agent.on_shutdown(timeout=5)
 
     @pytest.mark.python
     @pytest.mark.skipif(not language_server_tests_enabled(LanguageServerId.PYTHON), reason="python tests are disabled in this environment")
