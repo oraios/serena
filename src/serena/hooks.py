@@ -706,6 +706,10 @@ class SessionEndCleanupHook(Hook):
     def execute(self) -> None:
         shutil.rmtree(self.session_persistence_dir, ignore_errors=True)
 
+        # acknowledge Codex Stop hooks, including clients that omit the event name
+        if self._client == HookClient.CODEX and self._input_data.get("hook_event_name", "Stop") == "Stop":
+            click.echo(json.dumps({"continue": True}))
+
 
 class PreToolUseAutoApproveSerenaHook(PreToolUseHook):
     """Pre-tool-use hook that auto-approves Serena tool calls for supported clients.
@@ -829,7 +833,11 @@ class HookCommands(AutoRegisteringGroup):
     @click.command("cleanup", help="Set this as hook at session end all hook data for the current session")
     @_client_option
     def cleanup(client: str) -> None:
-        SessionEndCleanupHook(HookClient(client)).execute()
+        try:
+            hook = SessionEndCleanupHook(HookClient(client))
+        except ValueError as e:
+            raise click.ClickException(str(e)) from e
+        hook.execute()
 
     @staticmethod
     @click.command(

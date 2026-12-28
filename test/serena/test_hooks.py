@@ -1365,17 +1365,43 @@ class TestSessionEndCleanupHook:
 class TestHookCli:
     """Tests for the Click CLI entry point (serena-hooks)."""
 
-    def test_cleanup_command(self, tmp_path: Path):
+    @pytest.mark.parametrize("client", ["claude-code", "codex"])
+    def test_cleanup_command(self, tmp_path: Path, client: str):
         session_dir = tmp_path / "hook_data" / "cli-cleanup"
         session_dir.mkdir(parents=True)
         (session_dir / "somefile").write_text("data")
 
-        stdin_json = json.dumps({"session_id": "cli-cleanup"})
+        stdin_json = json.dumps({"session_id": "cli-cleanup", "hook_event_name": "SessionEnd"})
         runner = CliRunner()
         with patch("serena.hooks.serena_home_dir", str(tmp_path)):
-            result = runner.invoke(hook_commands, ["cleanup", "--client", "claude-code"], input=stdin_json)
+            result = runner.invoke(hook_commands, ["cleanup", "--client", client], input=stdin_json)
         assert result.exit_code == 0
+        assert result.stdout == ""
         assert not session_dir.exists()
+
+    @pytest.mark.parametrize("event", [{"hook_event_name": "Stop"}, {"stop_hook_active": False}])
+    def test_codex_stop_cleanup_reports_success(self, tmp_path: Path, event: dict):
+        session_dir = tmp_path / "hook_data" / "finished"
+        session_dir.mkdir(parents=True)
+        (session_dir / "counter").write_text("state")
+        payload = json.dumps({"session_id": "finished", **event})
+        runner = CliRunner()
+        with patch("serena.hooks.serena_home_dir", str(tmp_path)):
+            result = runner.invoke(hook_commands, ["cleanup", "--client", "codex"], input=payload)
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == {"continue": True}
+        assert not session_dir.exists()
+
+    def test_codex_cleanup_without_session_id_reports_error(self, tmp_path: Path):
+        state = tmp_path / "hook_data" / "active"
+        state.mkdir(parents=True)
+        (state / "counter").write_text("state")
+        with patch("serena.hooks.serena_home_dir", str(tmp_path)):
+            result = CliRunner().invoke(hook_commands, ["cleanup", "--client", "codex"], input='{"stop_hook_active":false}')
+        assert result.exit_code == 1
+        assert "Session ID is required" in result.stderr
+        assert not result.stdout
+        assert (state / "counter").read_text() == "state"
 
     def test_cleanup_command_grok_camelcase_session(self, tmp_path: Path):
         session_id = "cli-grok-cleanup"

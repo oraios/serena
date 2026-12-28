@@ -143,6 +143,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
 
 * Hooks:
+  - Fix: return JSON for Codex Stop cleanup and report missing session IDs without a traceback (#1533)
   - Fix: `serena-hooks activate` prompted agents to call `activate_project` even when the server
     was already serving a single project and did not offer the tool (#2344)
 
