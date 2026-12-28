@@ -86,6 +86,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     include the `;`, but the body (what `find_symbol` shows) was not, so writing back a body in the shape
     shown removed it, and the tool still returned `OK`. Expressions that merely end before a binding's `;`
     (e.g. the lambda in `f = x: x;`) no longer take the semicolon either.
+  - Fix: after the LSP `exit` notification, wait for the language server to exit by itself (up to the shutdown
+    timeout) before terminating it. On Windows terminating kills the process at once, so JDTLS never saved
+    its workspace and ran Eclipse's crash recovery on every start (#2235)
   - Fix: detect Elixir installed via a Windows batch launcher
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the

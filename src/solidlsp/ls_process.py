@@ -556,15 +556,18 @@ class StdioLanguageServer(LanguageServerInterface):
 
         try:
             # send LSP shutdown and close stdin to signal no more input
+            exit_grace_period = 0.0
             try:
                 if self.is_running():
+                    # give the server time to finish shutting down by itself (e.g. JDTLS saves its workspace
+                    # after the exit notification) before terminating the process, which kills it on Windows
+                    exit_grace_period = timeout
                     self._send_shutdown_in_thread()
                 self._safely_close_pipe(self._process.stdin)
             except Exception as e:
                 log.debug(f"Exception during graceful shutdown: {e}")
                 # Ignore errors here, we are proceeding to terminate anyway.
-            # terminate the process
-            self._process.terminate(timeout=timeout)
+            self._process.terminate(timeout=timeout, exit_grace_period=exit_grace_period)
         finally:
             self._process = None
 
