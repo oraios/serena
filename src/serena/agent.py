@@ -187,9 +187,18 @@ class ToolSet:
             if definition.is_fixed_tool_set():
                 tool_names = set()
                 for fixed_tool in definition.fixed_tools:
-                    fixed_tool = get_updated_tool_name(fixed_tool)
-                    if registry.check_valid_tool_name(fixed_tool, " (in fixed tools set)"):
-                        tool_names.add(fixed_tool)
+                    if is_marker(fixed_tool):
+                        marker_class = get_marker(fixed_tool)
+                        if marker_class is None:
+                            log.warning(f"Tool marker '{fixed_tool}' not found; skipping definition.")
+                            continue
+                        for reg_tool in registry.iter_registered_tools():
+                            if reg_tool.has_marker(marker_class):
+                                tool_names.add(reg_tool.tool_name)
+                    else:
+                        fixed_tool = get_updated_tool_name(fixed_tool)
+                        if registry.check_valid_tool_name(fixed_tool, " (in fixed tools set)"):
+                            tool_names.add(fixed_tool)
                 log.info(f"{definition} defined a fixed tool set with {len(tool_names)} tools: {', '.join(tool_names)}")
             else:
                 included_tools = []
