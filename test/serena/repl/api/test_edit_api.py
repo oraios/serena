@@ -59,6 +59,16 @@ def test_replace_in_files_dry_run_returns_inspectable_preview(preview_api: EditA
     assert (tmp_path / "a.py").read_text(encoding="utf-8") == "x = foo(1)\ny = foo(2)\n"
 
 
+def test_replace_in_files_handles_empty_and_nonempty_matches_at_the_same_offset(api: EditApi, tmp_path: Path) -> None:
+    # convert comma-separated rows to pipe-prefixed rows, including an empty first field
+    source = tmp_path / "rows.csv"
+    source.write_text("red,blue\n,green", encoding="utf-8")
+
+    api.replace_in_files(r"^|,", "|", mode="regex", relative_path="rows.csv", expected_count=4)
+
+    assert source.read_text(encoding="utf-8") == "|red|blue\n||green"
+
+
 def test_replace_in_files_guard_failure_includes_preview(preview_api: EditApi) -> None:
     with pytest.raises(ValueError, match="expected_count=1") as exc_info:
         preview_api.replace_in_files("foo", "bar", mode="literal", expected_count=1)

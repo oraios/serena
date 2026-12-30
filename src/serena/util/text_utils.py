@@ -636,7 +636,8 @@ class MultiFileContentReplacer:
         Applies the given occurrences (which must have been derived from exactly this content)
         and returns the updated content.
         """
-        for occ in sorted(occurrences, key=lambda o: o.start, reverse=True):
+        # reverse the match order even when an empty match and a non-empty one start at the same offset
+        for occ in sorted(occurrences, key=lambda o: o.index_in_file, reverse=True):
             assert content[occ.start : occ.end] == occ.matched_text, (
                 f"Occurrence {occ.occurrence_id} does not match the content it is being applied to"
             )
