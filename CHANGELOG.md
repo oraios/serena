@@ -53,6 +53,9 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
 
 * Language Servers:
+  - Fix: TypeScript `find_referencing_symbols` missed uses of a function assigned to a property
+    (`menu.item = () => ...`), so `safe_delete_symbol` could delete it although it was still
+    called. The symbol's selection range now points at the assigned name (#2372)
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
