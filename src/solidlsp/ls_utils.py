@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import uuid
 import zipfile
 from collections.abc import Sequence
@@ -485,6 +486,8 @@ class FileUtils:
     """
 
     ArchiveType = Literal["tar", "gztar", "bztar", "xztar", "zip", "zip.gz", "gz", "binary"]
+    _TRANSIENT_DOWNLOAD_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+    _DOWNLOAD_MAX_ATTEMPTS = 4
 
     @staticmethod
     def read_file(file_path: str, encoding: str) -> str:
@@ -543,32 +546,44 @@ class FileUtils:
         # streaming the download into a temporary file
         target_directory = os.path.dirname(target_path) or "."
         os.makedirs(target_directory, exist_ok=True)
-        temp_file_path = str(PurePath(target_directory, f".{Path(target_path).name}.{uuid.uuid4().hex}.download"))
-        response: requests.Response | None = None
-        try:
-            response = requests.get(url, stream=True, timeout=60)
-            if response.status_code != 200:
-                log.error(f"Error downloading file '{url}': {response.status_code} {response.text}")
-                raise SolidLSPException("Error downloading file.")
 
-            FileUtils._validate_download_host(response.url, allowed_hosts)
+        for attempt in range(1, FileUtils._DOWNLOAD_MAX_ATTEMPTS + 1):
+            temp_file_path = str(PurePath(target_directory, f".{Path(target_path).name}.{uuid.uuid4().hex}.download"))
+            response: requests.Response | None = None
+            try:
+                response = requests.get(url, stream=True, timeout=60)
+                if response.status_code != 200:
+                    log.error(f"Error downloading file '{url}': {response.status_code} {response.text}")
+                    if FileUtils._should_retry_download(attempt, status_code=response.status_code):
+                        FileUtils._wait_before_download_retry(url, attempt, f"HTTP {response.status_code}")
+                        continue
+                    raise SolidLSPException("Error downloading file.")
 
-            with open(temp_file_path, "wb") as output_file:
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        output_file.write(chunk)
+                FileUtils._validate_download_host(response.url, allowed_hosts)
 
-            FileUtils._verify_sha256_if_configured(temp_file_path, expected_sha256)
+                with open(temp_file_path, "wb") as output_file:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            output_file.write(chunk)
 
-            os.replace(temp_file_path, target_path)
-        except Exception as exc:
-            log.error(f"Error downloading file '{url}': {exc}")
-            raise SolidLSPException("Error downloading file.") from None
-        finally:
-            if response is not None:
-                response.close()
-            if os.path.exists(temp_file_path):
-                Path.unlink(Path(temp_file_path))
+                FileUtils._verify_sha256_if_configured(temp_file_path, expected_sha256)
+
+                os.replace(temp_file_path, target_path)
+                return
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                log.error(f"Error downloading file '{url}': {exc}")
+                if FileUtils._should_retry_download(attempt):
+                    FileUtils._wait_before_download_retry(url, attempt, str(exc))
+                    continue
+                raise SolidLSPException("Error downloading file.") from None
+            except Exception as exc:
+                log.error(f"Error downloading file '{url}': {exc}")
+                raise SolidLSPException("Error downloading file.") from None
+            finally:
+                if response is not None:
+                    response.close()
+                if os.path.exists(temp_file_path):
+                    Path.unlink(Path(temp_file_path))
 
     @staticmethod
     def download_and_extract_archive(url: str, target_path: str, archive_type: ArchiveType) -> None:
@@ -661,6 +676,29 @@ class FileUtils:
         actual_sha256 = FileUtils.calculate_sha256(file_path)
         if actual_sha256.lower() != expected_sha256.lower():
             raise SolidLSPException(f"Checksum verification failed for '{file_path}': expected {expected_sha256}, got {actual_sha256}")
+
+    @staticmethod
+    def _should_retry_download(attempt: int, status_code: int | None = None) -> bool:
+        """Whether another download attempt is allowed after a transient failure."""
+        if attempt >= FileUtils._DOWNLOAD_MAX_ATTEMPTS:
+            return False
+        if status_code is None:
+            return True
+        return status_code in FileUtils._TRANSIENT_DOWNLOAD_STATUS_CODES
+
+    @staticmethod
+    def _wait_before_download_retry(url: str, attempt: int, reason: str) -> None:
+        """Waits briefly before retrying a download that failed for a transient reason."""
+        delay_seconds = float(2 ** (attempt - 1))
+        log.warning(
+            "Transient error downloading '%s' (%s); retrying in %.0fs (attempt %d/%d)",
+            url,
+            reason,
+            delay_seconds,
+            attempt,
+            FileUtils._DOWNLOAD_MAX_ATTEMPTS,
+        )
+        time.sleep(delay_seconds)
 
     @staticmethod
     def _validate_download_host(url: str, allowed_hosts: Sequence[str] | None) -> None:

@@ -11,11 +11,12 @@ from solidlsp.ls_utils import FileUtils, PlatformId, PlatformUtils
 
 
 class _FakeResponse:
-    def __init__(self, payload: bytes, final_url: str) -> None:
-        self.status_code = 200
+    def __init__(self, payload: bytes, final_url: str, status_code: int = 200) -> None:
+        self.status_code = status_code
         self.headers = {"content-encoding": "gzip"}
         self.url = final_url
         self._payload = payload
+        self.text = payload.decode("utf-8", errors="replace")
 
     def iter_content(self, chunk_size: int = 1):
         for offset in range(0, len(self._payload), chunk_size):
@@ -43,6 +44,43 @@ def test_download_file_verified_writes_decoded_response_body(tmp_path: Path) -> 
         )
 
     assert target_path.read_bytes() == payload
+
+
+def test_download_file_verified_retries_transient_http_errors(tmp_path: Path) -> None:
+    """A transient 503 should be retried and the later successful body written."""
+    payload = b"archive-bytes"
+    target_path = tmp_path / "als.tar.gz"
+    url = "https://github.com/example/archive.tar.gz"
+    responses = [
+        _FakeResponse(b"503 Service Unavailable", url, status_code=503),
+        _FakeResponse(payload, url),
+    ]
+
+    with (
+        patch("solidlsp.ls_utils.requests.get", side_effect=responses) as get,
+        patch("solidlsp.ls_utils.time.sleep") as sleep,
+    ):
+        FileUtils.download_file_verified(url, str(target_path), expected_sha256=hashlib.sha256(payload).hexdigest())
+
+    assert get.call_count == 2
+    sleep.assert_called_once()
+    assert target_path.read_bytes() == payload
+
+
+def test_download_file_verified_does_not_retry_permanent_http_errors(tmp_path: Path) -> None:
+    """A missing asset is not transient, so the download should fail on the first response."""
+    target_path = tmp_path / "missing.tar.gz"
+    url = "https://github.com/example/missing.tar.gz"
+
+    with patch(
+        "solidlsp.ls_utils.requests.get",
+        return_value=_FakeResponse(b"not found", url, status_code=404),
+    ) as get:
+        with pytest.raises(SolidLSPException, match="Error downloading file"):
+            FileUtils.download_file_verified(url, str(target_path))
+
+    assert get.call_count == 1
+    assert not target_path.exists()
 
 
 # A file that cannot be decoded with the project encoding, forcing read_file's

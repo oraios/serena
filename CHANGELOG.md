@@ -55,6 +55,8 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
   - Fix: a workspace `RenameFile` edit no longer silently overwrites an existing destination file.
     The destination is replaced only when the language server sets `overwrite`; `ignoreIfExists` skips the rename (#2384)
+  - Fix: language-server downloads now retry transient HTTP failures such as GitHub `503 Service Unavailable`,
+    so a brief outage while fetching a release asset no longer fails language-server startup
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
