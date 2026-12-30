@@ -139,6 +139,12 @@ class TypeScriptLanguageServer(SolidLanguageServer):
     # whose range includes the leading keyword(s). Mirrors Gopls._LEADING_DECL_KEYWORD_RE.
     _LEADING_DECL_KEYWORD_RE = re.compile(r"(?P<indent>\s*)(?:export\s+)?(?:const|let|var)\s+")
 
+    # matches a line prefix that ends with `<identifier> =`, so the identifier is the assignment
+    # target of whatever follows. tsserver reports `menu.item = () => ...` as a function whose
+    # range and selectionRange start at the function, not at `item`; references requested from
+    # that position miss every use of the assigned name.
+    _ASSIGNMENT_TARGET_PREFIX_RE = re.compile(r"(?:^|[^\w$])(?P<name>[$\w]+)\s*=\s*$")
+
     # Safety timeout for $/progress-based indexing wait. Normally the event fires
     # well within this window; the timeout is only hit if the server never sends progress.
     INDEXING_PROGRESS_TIMEOUT = 30.0
@@ -694,7 +700,7 @@ class TypeScriptLanguageServer(SolidLanguageServer):
     def _document_symbols_cache_fingerprint(self) -> Hashable:
         # bump whenever _build_document_symbols_from_raw_symbols below changes what it returns,
         # so a pre-existing on-disk cache from before this override existed gets invalidated
-        return 3
+        return 4
 
     @override
     def _build_document_symbols_from_raw_symbols(self, relative_file_path: str, file_buffer: LSPFileBuffer) -> DocumentSymbols:
@@ -708,6 +714,11 @@ class TypeScriptLanguageServer(SolidLanguageServer):
         # itself a full statement) produces a harmless but incorrect double semicolon. See
         # _extend_ts_symbol_range_to_include_leading_keyword and
         # _extend_ts_symbol_range_to_include_trailing_semicolon.
+        #
+        # Also correct selectionRange for a function assigned to a property (`menu.item = () => ...`):
+        # tsserver's range is just the function, so selectionRange falls back to that span instead of
+        # the assigned name. Reference lookups from that position miss every use of the name.
+        # See _fix_assignment_target_selection_range.
         # IMPORTANT: Update _document_symbols_cache_fingerprint() when changing this method.
         document_symbols = super()._build_document_symbols_from_raw_symbols(relative_file_path, file_buffer=file_buffer)
         if not document_symbols.root_symbols:
@@ -724,6 +735,7 @@ class TypeScriptLanguageServer(SolidLanguageServer):
             def extend_symbol_and_children(symbol: ls_types.UnifiedSymbolInformation) -> ls_types.UnifiedSymbolInformation:
                 extended = self._extend_ts_symbol_range_to_include_leading_keyword(symbol, file_lines, body_factory)
                 extended = self._extend_ts_symbol_range_to_include_trailing_semicolon(extended, file_lines, body_factory)
+                extended = self._fix_assignment_target_selection_range(extended, file_lines)
                 children = symbol.get("children")
                 if children:
                     if extended is symbol:
@@ -845,3 +857,80 @@ class TypeScriptLanguageServer(SolidLanguageServer):
         extended.pop("body", None)
         extended["body"] = body_factory.create_symbol_body(extended)
         return extended
+
+    def _fix_assignment_target_selection_range(
+        self,
+        symbol: ls_types.UnifiedSymbolInformation,
+        file_lines: list[str],
+    ) -> ls_types.UnifiedSymbolInformation:
+        """
+        Point ``selectionRange`` at the assigned name of a property/function assignment.
+
+        For ``menu.item = () => ...``, tsserver reports a function whose range is only the
+        function expression. ``typescript-language-server`` then falls back to that span for
+        ``selectionRange``, so reference lookups from ``selectionRange.start`` miss every use
+        of ``item``. The assigned name is recovered from the text immediately before the
+        current selection (or, if that prefix is blank, from the previous line).
+
+        The body range is left unchanged: it still covers the assigned function, so
+        ``replace_symbol_body`` continues to replace only that expression.
+
+        :param symbol: the symbol whose selection range may be corrected.
+        :param file_lines: the lines of the file in which the symbol is defined.
+        :return: a copy of the symbol with a corrected ``selectionRange``, or the original
+            symbol if the selection already starts at the name or no assignment target
+            matching the symbol name precedes it.
+        """
+        name = symbol.get("name")
+        sel_range = symbol.get("selectionRange")
+        if not name or sel_range is None:
+            return symbol
+
+        # locate the assignment-target occurrence of the symbol name that immediately
+        # precedes the current selection
+        start_line = sel_range["start"]["line"]
+        start_char = sel_range["start"]["character"]
+        name_location = self._assignment_target_name_location(file_lines, start_line, start_char, name)
+        if name_location is None:
+            return symbol
+        name_line, name_start, name_end = name_location
+        if start_line == name_line and start_char == name_start:
+            return symbol
+
+        corrected = symbol.copy()
+        corrected["selectionRange"] = ls_types.Range(
+            start=ls_types.Position(line=name_line, character=name_start),
+            end=ls_types.Position(line=name_line, character=name_end),
+        )
+        return corrected
+
+    def _assignment_target_name_location(
+        self,
+        file_lines: list[str],
+        start_line: int,
+        start_char: int,
+        name: str,
+    ) -> tuple[int, int, int] | None:
+        """
+        Find the start and end columns of ``name`` where it is the assignment target of the
+        expression at ``(start_line, start_char)``.
+
+        :return: ``(line, name_start, name_end)`` if ``name`` is assigned immediately before
+            the given position, otherwise ``None``.
+        """
+        if start_line >= len(file_lines):
+            return None
+
+        prefix = file_lines[start_line][:start_char]
+        match = self._ASSIGNMENT_TARGET_PREFIX_RE.search(prefix)
+        if match is not None and match.group("name") == name:
+            return start_line, match.start("name"), match.end("name")
+
+        # the assigned function may start on the next line (`menu.item =\n    () => ...`)
+        if prefix.strip() == "" and start_line > 0:
+            previous = file_lines[start_line - 1].rstrip()
+            match = self._ASSIGNMENT_TARGET_PREFIX_RE.search(previous)
+            if match is not None and match.group("name") == name:
+                return start_line - 1, match.start("name"), match.end("name")
+
+        return None

@@ -70,15 +70,6 @@ Status of the `main` branch. Changes prior to the next official version change w
       synchronisation is disabled for the LSP backend
 
 * Language Servers:
-  - Bump the bundled Pyrefly language server to 1.5.3 from 1.2.0. Renaming a file now also rewrites relative imports
-    of that file (fixed in Pyrefly v1.3.0).
-  - Fix: project-wide symbol searches now remove cached symbols for deleted files, preventing
-    removed worktrees from leaving stale entries in the caches across sessions (#2320)
-  - Fix: on Windows, switching between forward slashes and backslashes in a file path no longer creates
-    duplicate symbol cache entries or reopens the file to request the same symbols again (#2337)
-  - Fix: with `python_jedi`, the range of a decorated function or class started at the `def`/`class` line,
-    so `insert_before_symbol` inserted content between the decorators and the definition (moving the
-    decorators onto the inserted code). The range now starts at the first decorator, as with pyright (#2353)
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
