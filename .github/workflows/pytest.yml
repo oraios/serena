@@ -315,7 +315,8 @@ jobs:
               tar -xf /tmp/zls.tar.xz -C "$ZLS_DIR" && rm /tmp/zls.tar.xz
             elif [[ "${{ runner.os }}" == "Windows" ]]; then
               curl -L -o zls.zip https://github.com/zigtools/zls/releases/download/0.14.0/zls-x86_64-windows.zip
-              unzip -o zls.zip -d "$ZLS_DIR" && rm zls.zip
+              python -m zipfile -e zls.zip "$ZLS_DIR"
+              rm zls.zip
             fi
             chmod +x "$ZLS_DIR/zls" 2>/dev/null || true
           fi
@@ -338,7 +339,7 @@ jobs:
             rm -rf verible-${VERIBLE_VERSION}-macOS verible-${VERIBLE_VERSION}-macOS.tar.gz
           elif [[ "${{ runner.os }}" == "Windows" ]]; then
             curl -L -o verible.zip https://github.com/chipsalliance/verible/releases/download/${VERIBLE_VERSION}/verible-${VERIBLE_VERSION}-win64.zip
-            unzip -o verible.zip
+            python -m zipfile -e verible.zip .
             mkdir -p "$HOME/bin"
             mv verible-${VERIBLE_VERSION}-win64/verible-verilog-ls.exe "$HOME/bin/"
             echo "$HOME/bin" >> $GITHUB_PATH
@@ -391,7 +392,7 @@ jobs:
             rm lua-language-server-*.tar.gz
           elif [[ "${{ runner.os }}" == "Windows" ]]; then
             curl -L -o lua-ls.zip https://github.com/LuaLS/lua-language-server/releases/download/${LUA_LS_VERSION}/lua-language-server-${LUA_LS_VERSION}-win32-x64.zip
-            unzip -o lua-ls.zip -d "$LUA_LS_DIR"
+            python -m zipfile -e lua-ls.zip "$LUA_LS_DIR"
             # For Windows, we'll add the bin directory directly to PATH
             # The lua-language-server.exe can find its supporting files relative to its location
             echo "$LUA_LS_DIR/bin" >> $GITHUB_PATH
@@ -527,11 +528,11 @@ jobs:
               # freepascal-ootb (compiler) + source (ootb ships compiled units only, not source)
               curl -L -o fpc-ootb.zip https://github.com/fredvs/freepascal-ootb/releases/download/${FPC_VERSION}/fpc-ootb-322-x86_64-win64.zip
               mkdir -p "$HOME/fpc"
-              unzip -q fpc-ootb.zip -d "$HOME/fpc"
+              python -m zipfile -e fpc-ootb.zip "$HOME/fpc"
               rm fpc-ootb.zip
               curl -L -o fpc-source.zip "https://sourceforge.net/projects/freepascal/files/Source/${FPC_VERSION}/fpc-${FPC_VERSION}.source.zip/download"
               mkdir -p "$HOME/fpcsrc"
-              unzip -q fpc-source.zip -d "$HOME/fpcsrc"
+              python -m zipfile -e fpc-source.zip "$HOME/fpcsrc"
               rm fpc-source.zip
             fi
             FPC_EXE=$(find "$HOME/fpc" -name "fpc-ootb-64.exe" -type f 2>/dev/null | head -1)

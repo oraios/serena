@@ -206,3 +206,7 @@ agent_interface:
 #      are never changed or changed only through Serena; otherwise language-server results may become stale
 #      after editor, agent, git, shell or build operations.
 ls_file_system_sync_strategy:
+
+# number of minutes a language server can be idle before it is stopped to free memory.
+# Leave empty to inherit the global setting or set to 0 to disable idle shutdown for this project.
+ls_idle_shutdown_minutes:

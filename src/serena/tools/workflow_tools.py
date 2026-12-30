@@ -27,8 +27,8 @@ class OnboardingTool(Tool, MemoryApiMixin, ToolMarkerCanEdit):
 
 class InitialInstructionsTool(Tool, ToolMarkerDoesNotRequireActiveProject):
     """
-    Provides instructions on Serena usage (i.e. the 'Serena Instructions Manual')
-    for clients that do not read the initial instructions when the MCP server is connected.
+    Provides essential instructions on Serena usage (i.e. the 'Serena Instructions Manual')
+    and the Serena session ID, which is required as input for other tools.
     """
 
     def apply(self) -> str:

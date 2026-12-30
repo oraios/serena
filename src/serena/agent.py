@@ -3,6 +3,7 @@ The Serena Model Context Protocol (MCP) Server
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import functools
 import json
 import multiprocessing
 import os
@@ -186,9 +187,18 @@ class ToolSet:
             if definition.is_fixed_tool_set():
                 tool_names = set()
                 for fixed_tool in definition.fixed_tools:
-                    fixed_tool = get_updated_tool_name(fixed_tool)
-                    if registry.check_valid_tool_name(fixed_tool, " (in fixed tools set)"):
-                        tool_names.add(fixed_tool)
+                    if is_marker(fixed_tool):
+                        marker_class = get_marker(fixed_tool)
+                        if marker_class is None:
+                            log.warning(f"Tool marker '{fixed_tool}' not found; skipping definition.")
+                            continue
+                        for reg_tool in registry.iter_registered_tools():
+                            if reg_tool.has_marker(marker_class):
+                                tool_names.add(reg_tool.tool_name)
+                    else:
+                        fixed_tool = get_updated_tool_name(fixed_tool)
+                        if registry.check_valid_tool_name(fixed_tool, " (in fixed tools set)"):
+                            tool_names.add(fixed_tool)
                 log.info(f"{definition} defined a fixed tool set with {len(tool_names)} tools: {', '.join(tool_names)}")
             else:
                 included_tools = []
@@ -1417,7 +1427,7 @@ class SerenaAgent:
         :param timeout: the maximum time to wait for task completion in seconds, or None to wait indefinitely
         :return: the task object, through which the task's future result can be accessed
         """
-        return self._task_executor.issue_task(task, name=name, logged=logged, timeout=timeout)
+        return self._task_executor.issue_task(self._task_with_resource_usage_monitoring(task), name=name, logged=logged, timeout=timeout)
 
     def execute_task(self, task: Callable[[], T], name: str | None = None, logged: bool = True, timeout: float | None = None) -> T:
         """
@@ -1430,7 +1440,24 @@ class SerenaAgent:
         :param timeout: the maximum time to wait for task completion in seconds, or None to wait indefinitely
         :return: the result of the task execution
         """
-        return self._task_executor.execute_task(task, name=name, logged=logged, timeout=timeout)
+        return self._task_executor.execute_task(self._task_with_resource_usage_monitoring(task), name=name, logged=logged, timeout=timeout)
+
+    def _task_with_resource_usage_monitoring(self, task: Callable[[], T]) -> Callable[[], T]:
+        """
+        :param task: the task to wrap
+        :return: a task that monitors resource usage during execution to prevent idle shutdown of resources in use
+        """
+
+        @functools.wraps(task)
+        def wrapped_task() -> T:
+            ls_manager = self.get_language_server_manager()
+            if ls_manager is not None:
+                with ls_manager.in_use():
+                    return task()
+            else:
+                return task()
+
+        return wrapped_task
 
     def _task_completion_callback(self) -> None:
         """

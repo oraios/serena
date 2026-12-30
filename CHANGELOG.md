@@ -6,6 +6,9 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
+  - Fix: a pattern with a slash in the middle (e.g. `docs/build`) in a nested `.gitignore` also ignored
+    matching paths deeper below that directory (e.g. `web/examples/docs/build` for `web/.gitignore`),
+    which git does not ignore. As in git, such patterns are now relative to the `.gitignore`'s directory
   - More flexible inclusion/exclusion definitions: 
     - Allow tool exclusions/inclusions to use tool marker names (e.g. `ToolMarkerCanEdit`)
     - Allow API exclusions to include `marker:editing` to exclude all editing functionality
@@ -24,6 +27,9 @@ Status of the `main` branch. Changes prior to the next official version change w
     by Notepad or PowerShell, or a latin-1 export), although Serena documents a fallback to detected
     encoding for such files. These tools now use the documented read path, so the file is read instead of
     rejected (#2274)
+  - Add `ls_idle_shutdown_minutes` to stop language servers after the configured number of idle minutes
+    and free their memory. Serena restarts them when next needed. The setting can be configured globally
+    and overridden per project (#2250)
   - Fix: project-level `ls_specific_settings` replaced the global settings for the same language server
     silently. Since the replacement is per language rather than per key, a project block that only set
     `ls_path`, for example, dropped every global key such as `ls_extra_args`, leaving no trace. The
@@ -39,23 +45,31 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Performance: the symbol caches were rewritten in full after every tool call that fetched new symbols,
     which takes noticeable time for large projects; they are now saved at most every 30 s, and always when
     language servers are stopped or restarted
+  - Remove legacy migration of direct project configuration file references in `serena_config.yml`. Entries in the
+    `projects` list must point to project directories. Serena skips file entries with a warning.
   - Fix: the default connection prompt made some agents call `initial_instructions` again for every new task in a
     conversation, although the Serena Instructions Manual was still in context (#2293)
-  - `ext` facade (`ExternalProjectContextManager`) now auto-registers a project if a path is given and an 
-    associated `project.yml` is present. 
+  - Fix: the Docker image entrypoint passed the container command unquoted, so arguments were word-split
+    (e.g. `sh -c 'echo a; echo b'` ran only `sh -c echo`). A command given as separate arguments is now
+    passed through as-is via `exec`; a command given as one string (as in `compose.yaml`) is still split (#2346)
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
     if the IDE's plugin server is not reachable.
 
-* Tools:
+* Tools/Facades:
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+  - `ext` facade:
+    - Auto-register a project if a path is given and an  associated `project.yml` is present.
+    - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.
+  - `create_text_file`: 
+    - The tool now writes atomically via `write_file_atomic` (preserving existing file contents if encoding fails) 
+      and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
+    - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
+      synchronisation is disabled for the LSP backend
 
 * Language Servers:
-  - Fix: TypeScript `find_referencing_symbols` missed uses of a function assigned to a property
-    (`menu.item = () => ...`), so `safe_delete_symbol` could delete it although it was still
-    called. The symbol's selection range now points at the assigned name (#2372)
   - Fix: `get_diagnostics_for_file` reports when no configured language server supports the requested file.
   - Fix: skip directories when discovering Astro source files (#2314)
   - Fix: `find_implementations` can now find TypeScript interface implementations in Vue projects (#2218)
@@ -67,6 +81,10 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: a language server process that exited while its child processes kept running (e.g. after being
     killed) was still considered running, so it was not restarted and the next request hung until the
     tool timeout
+  - Java (JDT-LS): add `null_analysis_mode` to `ls_specific_settings.java`, which controls
+    `java.compile.nullAnalysis.mode` (`automatic` | `interactive` | `disabled`) and was previously
+    hardcoded to `automatic`. The default is unchanged; set `disabled` to suppress nullability
+    diagnostics. An unrecognized value warns and falls back to `automatic`.
   - Extend allowed types in persisted symbol caches, fixing cache loading issues with `clangd`
     when overriding values like `ls_path`, `clangd_version` or `compile_commands_dir`
   - Add GraphQL language server support (experimental) via `graphql-language-service-cli` (`graphql-lsp`) for
@@ -87,6 +105,14 @@ Status of the `main` branch. Changes prior to the next official version change w
     the TypeScript language server a rename issued before any reference lookup could change only the open
     files (often just the definition) while still reporting success. Renames now wait the same way
     reference lookups do.
+  - Fix: PHPantom and Phpactor now honor their `ls_specific_settings.*.file_filter`, so
+    project-specific PHP extensions such as `.inc` participate in symbol queries; Phpactor's
+    indexer is configured accordingly, such that references contained in these files are found too
+  - Fix: Phpactor's first cross-file query of a session could return nothing, or fail outright with
+    "Dirty index file path cannot be created", because it was answered from an index Phpactor had
+    not written yet. Serena now waits for the indexing progress Phpactor reports, bounded by the new
+    `indexing_timeout` and `indexing_start_grace` settings, and keeps the index in the project's
+    cache directory, keyed by the indexed extensions so that widening `file_filter` reindexes
   - Fix: C# solution discovery aborted with ``ValueError: path is on mount '\\.\nul'`` when the repository
     contained a file with a reserved DOS device name (e.g. ``nul``, typically created accidentally by
     `... > nul` in Git Bash), failing the C# language server startup. Reserved-name entries are now skipped
@@ -100,11 +126,19 @@ Status of the `main` branch. Changes prior to the next official version change w
     of a fixed delay before the first cross-file request; add `jvm_options` setting (e.g. `-Xmx`).
   - Fix: with `typescript_tsgo`, reference searches missed imports, re-exports and implementing members,
     so `safe_delete_symbol` could delete a symbol that was still re-exported (#2286)
+  - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
+  - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
+    nested classes and a large template made all subsequent symbol requests hang until the tool timeout
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)
 
+* Hooks:
+  - Fix: `serena-hooks activate` prompted agents to call `activate_project` even when the server
+    was already serving a single project and did not offer the tool (#2344)
+
 * Dashboard:
+  - Fix: the overview now recovers from a failed configuration poll even if the next successful response is unchanged (#2396).
   - Show REPL function usage below tool usage when using the REPL interface, including facade methods
     and `info`, `vars`, `clear`, and `overview`, with separately normalized bar charts.
   - On Windows, change the default interface to `tray_manager` (better in case of many instances, which is
@@ -146,6 +180,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 * Language Servers:
   - Add VB.NET language server support (via the Roslyn-based `Microsoft.CodeAnalysis.LanguageServer`,
     also shared with the C# language server)
+  - Add `ls_file_system_sync_strategy` with `full` and `none` modes, allowing expensive pre-query
+    file-system scans to be disabled for checkouts without external changes and logging the synchronization duration (#2145).
   - Fix: the Intelephense settings `maxMemory` and `maxFileSize` had no effect, because they were passed
     as initialization options, which Intelephense does not read; `maxMemory` now limits the heap of the
     server process, and `maxFileSize` is passed as `intelephense.files.maxSize`
@@ -174,6 +210,7 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Contributions require acceptance of the new Contributor License Agreement (`CLA.md`), enforced via CLA assistant;
     see `CONTRIBUTING.md`
 * Tools:
+  - Fix: avoid a repeated client-info error on MCP tool calls by reading the SDK's current client metadata field (#2377).
   - `find_implementations` on a class or interface for which the server reports no implementations now returns
     its direct subtypes from the server's type hierarchy (`textDocument/prepareTypeHierarchy` +
     `typeHierarchy/subtypes`), instead of `[]` — pyright and pyrefly answer `textDocument/implementation` for
