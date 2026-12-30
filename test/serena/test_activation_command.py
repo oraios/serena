@@ -87,7 +87,7 @@ class TestRunActivationCommand:
     @pytest.mark.slow
     def test_timeout_kills_process_and_continues(self, tmp_path: Path, caplog):
         """A hanging command must be killed and activation must continue."""
-        cmd = 'python3 -c "import time; time.sleep(60)"'
+        cmd = f'"{sys.executable}" -c "import time; time.sleep(60)"'
         project = _make_project(
             tmp_path,
             activation_command=cmd,
