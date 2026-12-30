@@ -53,6 +53,10 @@ Status of the `main` branch. Changes prior to the next official version change w
     (e.g. `sh -c 'echo a; echo b'` ran only `sh -c echo`). A command given as separate arguments is now
     passed through as-is via `exec`; a command given as one string (as in `compose.yaml`) is still split (#2346)
   - Fix: reading, deleting, or moving a nonexistent nested memory topic no longer creates empty parent directories (#2322)
+  - Fix: a workspace `RenameFile` edit no longer silently overwrites an existing destination file.
+    The destination is replaced only when the language server sets `overwrite`; `ignoreIfExists` skips the rename (#2384)
+  - Fix: language-server downloads now retry transient HTTP failures such as GitHub `503 Service Unavailable`,
+    so a brief outage while fetching a release asset no longer fails language-server startup
 
 * JetBrains:
   - Fix: When applying a non-symbolic edit, do not raise a post-edit exception during IDE file refresh
@@ -68,6 +72,10 @@ Status of the `main` branch. Changes prior to the next official version change w
       and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
     - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
       synchronisation is disabled for the LSP backend
+  - Fix: `find_implementations` no longer fails with an unhandled `-32601` on language servers that do not
+    support `textDocument/implementation`. Classes still fall back to the type hierarchy when available;
+    other symbols report that implementations are unsupported. `include_info=True` likewise treats a missing
+    hover capability as "no hover info" instead of failing the lookup (#2335)
 
 * Language Servers:
   - Bump the bundled Pyrefly language server to 1.5.3 from 1.2.0. Renaming a file now also rewrites relative imports

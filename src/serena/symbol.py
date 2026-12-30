@@ -18,8 +18,11 @@ import serena.jetbrains.jetbrains_types as jb
 from solidlsp import SolidLanguageServer, ls_types
 from solidlsp.ls import LSPFileBuffer
 from solidlsp.ls import ReferenceInSymbol as LSPReferenceInSymbol
+from solidlsp.ls_exceptions import SolidLSPException
 from solidlsp.ls_types import Position, SymbolKind, UnifiedSymbolInformation
 from solidlsp.ls_utils import TextUtils
+from solidlsp.lsp_protocol_handler.lsp_types import ErrorCodes
+from solidlsp.lsp_protocol_handler.server import LSPError
 
 from .ls_manager import LanguageServerManager
 from .project import Project
@@ -596,7 +599,17 @@ class LanguageServerSymbolRetriever:
         Returns None if no information is available.
         """
         lang_server = self.get_language_server(relative_file_path)
-        hover_info = lang_server.request_hover(relative_file_path=relative_file_path, line=line, column=column, file_buffer=file_buffer)
+        try:
+            hover_info = lang_server.request_hover(relative_file_path=relative_file_path, line=line, column=column, file_buffer=file_buffer)
+        except SolidLSPException as e:
+            # a server without hoverProvider answers MethodNotFound; treat that as "no hover info"
+            if isinstance(e.cause, LSPError) and e.cause.code == ErrorCodes.MethodNotFound:
+                return None
+            raise
+        except LSPError as e:
+            if e.code == ErrorCodes.MethodNotFound:
+                return None
+            raise
         if hover_info is None:
             return None
 
@@ -901,18 +914,26 @@ class LanguageServerSymbolRetriever:
         :param exclude_kinds: which kinds of symbols to exclude from the result.
         """
         symbol = self.find_unique(name_path, substring_matching=False, within_relative_path=relative_file_path)
-        implementing_symbols = self.find_implementing_symbols_by_location(
-            symbol.location,
-            include_body=include_body,
-            include_kinds=include_kinds,
-            exclude_kinds=exclude_kinds,
-        )
+        lang_server = self.get_language_server(relative_file_path)
+        supports_implementation = lang_server.supports_implementation_request()
+        implementing_symbols: list[LanguageServerSymbol] = []
+        if supports_implementation:
+            implementing_symbols = self.find_implementing_symbols_by_location(
+                symbol.location,
+                include_body=include_body,
+                include_kinds=include_kinds,
+                exclude_kinds=exclude_kinds,
+            )
         if not implementing_symbols and symbol.symbol_kind in (SymbolKind.Class, SymbolKind.Interface):
             # `textDocument/implementation` answers for METHODS in several servers (pyrefly, pyright: the overriding
             # methods of an abstract one) and is empty for the class itself; the direct subtypes ARE the class's
             # implementations, so fall back to the type hierarchy when the server has one.
             implementing_symbols = self.find_subtype_symbols_by_location(
                 symbol.location, include_body=include_body, include_kinds=include_kinds, exclude_kinds=exclude_kinds
+            )
+        if not implementing_symbols and not supports_implementation and symbol.symbol_kind not in (SymbolKind.Class, SymbolKind.Interface):
+            raise ValueError(
+                f"The language server for '{relative_file_path}' does not support finding implementations (textDocument/implementation)."
             )
         return implementing_symbols
 

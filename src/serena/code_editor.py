@@ -406,14 +406,36 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
                 edited_file.apply_text_edits(self._text_edits)
 
     class EditOperationRenameFile(EditOperation):
-        def __init__(self, code_editor: "LanguageServerCodeEditor", old_uri: str, new_uri: str):
+        def __init__(
+            self,
+            code_editor: "LanguageServerCodeEditor",
+            old_uri: str,
+            new_uri: str,
+            options: dict[str, bool] | None = None,
+        ):
             self._code_editor = code_editor
             self._old_relative_path = code_editor._relative_path_from_uri(old_uri)
             self._new_relative_path = code_editor._relative_path_from_uri(new_uri)
+            options = options or {}
+            # LSP defaults both flags to false; overwrite wins over ignoreIfExists
+            self._overwrite = bool(options.get("overwrite", False))
+            self._ignore_if_exists = bool(options.get("ignoreIfExists", False))
 
         def apply(self) -> None:
             old_abs_path = os.path.join(self._code_editor.project_root, self._old_relative_path)
             new_abs_path = os.path.join(self._code_editor.project_root, self._new_relative_path)
+
+            # refuse to destroy an existing destination unless the language server asked to overwrite
+            if os.path.lexists(new_abs_path):
+                if self._overwrite:
+                    os.replace(old_abs_path, new_abs_path)
+                    return
+                if self._ignore_if_exists:
+                    return
+                raise FileExistsError(
+                    f"Cannot rename '{self._old_relative_path}' to '{self._new_relative_path}': the destination already exists"
+                )
+
             os.rename(old_abs_path, new_abs_path)
 
     def _workspace_edit_to_edit_operations(self, workspace_edit: ls_types.WorkspaceEdit) -> list["LanguageServerCodeEditor.EditOperation"]:
@@ -429,7 +451,7 @@ class LanguageServerCodeEditor(CodeEditor[LanguageServerSymbol]):
                     operations.append(self.EditOperationFileTextEdits(self, change["textDocument"]["uri"], change["edits"]))
                 elif "kind" in change:
                     if change["kind"] == "rename":
-                        operations.append(self.EditOperationRenameFile(self, change["oldUri"], change["newUri"]))
+                        operations.append(self.EditOperationRenameFile(self, change["oldUri"], change["newUri"], change.get("options")))
                     else:
                         raise ValueError(f"Unhandled document change kind: {change}; Please report to Serena developers.")
                 else:
