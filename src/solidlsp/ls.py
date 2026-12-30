@@ -3057,6 +3057,11 @@ class SolidLanguageServer(ABC):
             log.error("request_implementing_symbols called before language server started")
             raise SolidLSPException("Language Server not started")
 
+        # servers that do not advertise implementationProvider must not be asked for textDocument/implementation
+        if not self.supports_implementation_request():
+            log.info("Implementation request not available from %s", self.ls_id)
+            return []
+
         target_symbol = self._request_symbol_at_location(relative_file_path, line, column, include_body=False)
         implementation_locations = self.request_implementation(relative_file_path, line, column)
         if not implementation_locations:
