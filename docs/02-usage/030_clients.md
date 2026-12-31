@@ -65,6 +65,25 @@ object, e.g.
 }
 ```
 
+### Using Serena alongside CodeGraph
+
+If you use CodeGraph to explore call paths and Serena to inspect or edit symbols, describe that division
+of work in your project instructions. To avoid reminders during this workflow, omit the `serena-hooks remind`
+entry from `PreToolUse` in the Claude Code and Codex examples below. In Codex, also omit its companion
+`serena-hooks reset` entry from `PostToolUse`.
+
+A CodeGraph search does not reset the reminder counters, and you cannot configure additional tools
+to reset them. For example, the reminder can deny a third `Read` of a source file in Claude Code even
+if the agent searched CodeGraph after the second. The hooks recognise Serena's symbolic tools by name,
+so `serena_repl` counts as one such call regardless of the operations inside it. In the examples below,
+Claude Code resets the counters before a symbolic call and Codex resets them after a successful one.
+
+You can keep `activate` and `cleanup` independently. At session start, `activate` prompts the agent to
+read Serena's instructions. It asks the agent to activate the current directory only if no project is
+active and `activate_project` is available. At session end, `cleanup` removes that session's hook data.
+It does not stop the [Streamable HTTP server](streamable-http). Clients sharing a server share
+one active project, so use separate servers for concurrent work in different worktrees.
+
 ## Copilot in JetBrains
 
 Open the settings of your JetBrains IDE and go to Tools / GitHub Copilot / Model Context Protocol (MCP). Then click
@@ -477,12 +496,13 @@ Each Codex event maps to one Serena hook command:
 | --- | --- | --- |
 | `PreToolUse` with matcher `Bash` | `serena-hooks remind` | Before a shell command, to detect drift from Serena's symbolic tools |
 | `PreToolUse` with matcher `^mcp__serena__` | `serena-hooks plan-guard` | Before a Serena MCP tool call, to block edit-capable tools in plan mode |
+| `PostToolUse` with matcher `^mcp__serena__.*$` | `serena-hooks reset` | After a successful Serena symbolic tool call, to clear the reminder counters |
 | `SessionStart` with matcher `startup\|resume` | `serena-hooks activate` | When a session starts or resumes, to prompt project activation |
 | `UserPromptSubmit` | `serena-hooks plan-context` | Before each prompt, to add read-only Serena guidance in plan mode |
 | `SessionEnd` | `serena-hooks cleanup` | When Codex tears down the root thread, to clean up hook session data |
 
-The distinct `statusMessage` values make the five kinds of hook activity distinguishable while
-they run.
+The example omits `statusMessage` for `reset`. The other hooks have distinct messages so you can
+tell them apart while they run.
 
 The reminder hook's `PreToolUse` matcher is intentionally restricted to `Bash`. It tracks
 shell-based grep and code-file reads, so running it for every tool call is unnecessary. The separate
