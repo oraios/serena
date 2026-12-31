@@ -34,7 +34,6 @@ The MATLAB language server provides:
 import glob
 import logging
 import os
-import pathlib
 import platform
 import shutil
 import threading
@@ -398,7 +397,7 @@ class MatlabLanguageServer(SolidLanguageServer):
 
     def _start_server(self) -> None:
         """Start the MATLAB Language Server and wait for it to be ready."""
-        root_uri = pathlib.Path(self.repository_root_path).as_uri()
+        initialize_params = self._create_initialize_params()
 
         def register_capability_handler(params: dict) -> None:
             assert "registrations" in params
@@ -412,7 +411,7 @@ class MatlabLanguageServer(SolidLanguageServer):
 
         def workspace_folders_handler(params: dict) -> list:
             """Handle workspace/workspaceFolders request from the server."""
-            return [{"uri": root_uri, "name": os.path.basename(self.repository_root_path)}]
+            return initialize_params.get("workspaceFolders") or []
 
         def workspace_configuration_handler(params: dict) -> list:
             """Handle workspace/configuration request from the server."""
@@ -450,7 +449,6 @@ class MatlabLanguageServer(SolidLanguageServer):
 
         log.info("Starting MATLAB server process")
         self.server.start()
-        initialize_params = self._create_initialize_params()
 
         log.info("Sending initialize request from LSP client to LSP server and awaiting response")
         init_response = self.server.send.initialize(initialize_params)
