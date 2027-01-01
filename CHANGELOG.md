@@ -60,6 +60,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 
 * Tools/Facades:
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+  - Fix: `get_diagnostics_for_symbol` did not say in which files the symbols are if the name matched several of them,
+    so the error gave no value to pass as `reference_file`
   - `ext` facade:
     - Auto-register a project if a path is given and an  associated `project.yml` is present.
     - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.

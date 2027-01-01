@@ -242,6 +242,14 @@ class TestLanguageServerSymbolRetriever:
         create_user_method_symbol_info = symbol_retriever.request_info_for_symbol(create_user_method_symbol)
         assert "Create a new user and store it" in create_user_method_symbol_info
 
+    @pytest.mark.parametrize("project_with_ls", PYTHON_BACKEND_LANGUAGES, indirect=True)
+    def test_find_unique_reports_files_of_ambiguous_matches(self, project_with_ls: Project):
+        symbol_retriever = LanguageServerSymbolRetriever(project_with_ls)
+        with pytest.raises(ValueError) as exc_info:
+            symbol_retriever.find_unique("to_dict")
+        for file_name in ("models.py", "advanced_features.py"):
+            assert file_name in str(exc_info.value)
+
 
 class TestSymbolDictTypes:
     @staticmethod
