@@ -698,6 +698,13 @@ class TestMultiFileContentReplacer:
         assert len(occurrences) == 1
         assert occurrences[0].is_ambiguous
 
+    @pytest.mark.parametrize("needle", [r"\A.*\Z", r"\Astart.*end\n\Z", r"\A.*?end"])
+    def test_match_anchored_at_the_start_of_the_file_is_not_ambiguous(self, needle):
+        content = "start A\nother\nend\n"
+        occurrences = MultiFileContentReplacer(mode="regex").find_occurrences([("f.txt", content)], needle, "X")
+        assert [o.is_ambiguous for o in occurrences] == [False]
+        assert ContentReplacer(mode="regex", allow_multiple_occurrences=False).replace(content, needle, "X").startswith("X")
+
     def test_render_occurrence_diff_minimal_lines(self):
         replacer = MultiFileContentReplacer(mode="literal")
         path, content = self.FILES[0]
