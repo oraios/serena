@@ -3,6 +3,9 @@
 Status of the `main` branch. Changes prior to the next official version change will appear here.
 
 * General:
+  - Fix: `replace_content` and `replace_in_files` wrote the edited file to disk without sending the new text to the
+    language server, which could keep the file's previous contents. A following `rename_symbol` could then apply
+    the server's edits at outdated positions and corrupt the file (observed with TypeScript) (#2357)
   - Add an `opencode` context that relies on OpenCode's native filesystem, text-search, editing, and shell tools
     while retaining Serena's semantic code-navigation tools (#1867)
   - Fix: project activation commands could hang on Windows when Serena uses the stdio transport (#2270)
