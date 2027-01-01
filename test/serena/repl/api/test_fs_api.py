@@ -113,6 +113,14 @@ def test_list_dir_and_find_file(api: FsApi) -> None:
     assert [f.replace("\\", "/") for f in api.find_file("*.py", ".")] == ["src/a.py"]
 
 
+@pytest.mark.parametrize("relative_path, error", [("missing", FileNotFoundError), ("src/a.py", NotADirectoryError)])
+def test_list_dir_and_find_file_require_directory(api: FsApi, relative_path: str, error: type[OSError]) -> None:
+    with pytest.raises(error, match=relative_path):
+        api.list_dir(relative_path, recursive=True)
+    with pytest.raises(error, match=relative_path):
+        api.find_file("*.py", relative_path)
+
+
 def test_search_for_pattern(api: FsApi) -> None:
     matches = api.search_for_pattern("foo", relative_path="src")
     assert len(matches) == 3
