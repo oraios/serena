@@ -60,6 +60,8 @@ Status of the `main` branch. Changes prior to the next official version change w
 
 * Tools/Facades:
   - Fix: Tool `get_current_config` can now be called without an active project (#2332)
+  - Fix: `replace_content` and `replace_in_files` reported a multi-line regex match anchored at the start of the
+    file (e.g. `\A.*\Z`) as ambiguous, although it matches only once
   - `ext` facade:
     - Auto-register a project if a path is given and an  associated `project.yml` is present.
     - Pass project root instead of name to project server to avoid ambiguity when multiple projects share the same name.

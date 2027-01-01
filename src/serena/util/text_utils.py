@@ -446,8 +446,10 @@ class ContentReplacer:
             #    <start>.*?<end>
             # this will match the entire span above, while only the suffix may have been intended.
             # (See test case for a practical example.)
-            # To detect this, we check if the same pattern matches again within the matched text,
-            if "\n" in matched_text and re.search(regex_pattern, matched_text[1:], flags=regex_flags):
+            # To detect this, we check if the same pattern matches again within the matched text.
+            # The search starts at position 1 of the matched text instead of searching a slice of it: in a slice,
+            # an anchor such as \A would match again, although no second occurrence exists.
+            if "\n" in matched_text and re.compile(regex_pattern, flags=regex_flags).search(matched_text, 1):
                 raise ValueError(
                     "Match is ambiguous: the search pattern matches multiple overlapping occurrences. "
                     "Please revise the search pattern to be more specific to avoid ambiguity, "
@@ -605,7 +607,7 @@ class MultiFileContentReplacer:
                 # same over-match heuristic as ContentReplacer: for a multi-line match, the pattern
                 # matching again within the matched text indicates the match may have swallowed
                 # more than intended
-                is_ambiguous = "\n" in matched_text and pattern.search(matched_text[1:]) is not None
+                is_ambiguous = "\n" in matched_text and pattern.search(matched_text, 1) is not None
 
                 # the match end is exclusive, so a match that consumes a line break ends on the
                 # line before the one `match.end()` points at; `search_text` applies the same rule
