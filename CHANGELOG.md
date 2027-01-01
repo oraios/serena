@@ -68,6 +68,8 @@ Status of the `main` branch. Changes prior to the next official version change w
       and avoids double-translating CRLF sequences (`\r\n` -> `\r\r\n`) under `line_ending: crlf` (#2366, #2367)
     - The tool now uses the `CodeEditor` and notifies the language backend explicitly, even if file system
       synchronisation is disabled for the LSP backend
+  - Fix: `find_file` returned an empty list for a directory that does not exist, as if no file matched. It now reports
+    the missing directory like `list_dir`, and both tools reject a path that is a file
 
 * Language Servers:
   - Bump the bundled Pyrefly language server to 1.5.3 from 1.2.0. Renaming a file now also rewrites relative imports

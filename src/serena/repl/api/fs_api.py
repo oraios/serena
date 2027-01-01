@@ -17,6 +17,7 @@ from ..representable import Renderer, RepresentableViaRenderer
 
 if TYPE_CHECKING:
     from serena.agent import SerenaAgent
+    from serena.project import Project
 
 
 class FileContent(RepresentableViaRenderer):
@@ -225,6 +226,22 @@ class FsApi(FacadeApi):
             answer += " Overwrote existing file."
         return answer
 
+    @staticmethod
+    def _validate_directory(project: "Project", relative_path: str) -> None:
+        """
+        Validates that the given path is a directory which may be accessed.
+
+        :param project: the project
+        :param relative_path: the path, relative to the project root
+        :raises FileNotFoundError: if the path does not exist
+        :raises NotADirectoryError: if the path is not a directory
+        """
+        project.validate_relative_path(relative_path)
+        if not project.relative_path_exists(relative_path):
+            raise FileNotFoundError(f"Directory not found: {relative_path} (check if the path is correct relative to the project root)")
+        if project.relative_path_exists(relative_path, require_file=True):
+            raise NotADirectoryError(f"Expected a directory path, but got a file path: {relative_path}")
+
     @facade_method(corresponding_tool=ListDirTool)
     def list_dir(
         self, relative_path: str, recursive: bool, skip_ignored_files: bool = False, max_answer_chars: int = -1
@@ -238,9 +255,7 @@ class FsApi(FacadeApi):
         :return: the listing
         """
         project = self._get_project()
-        if not project.relative_path_exists(relative_path):
-            raise FileNotFoundError(f"Directory not found: {relative_path} (check if the path is correct relative to the project root)")
-        project.validate_relative_path(relative_path)
+        self._validate_directory(project, relative_path)
 
         scan_result = project.scan_directory(relative_path, recursive=recursive, skip_ignored_paths=skip_ignored_files)
         return DirectoryListing(scan_result.directories, scan_result.files, DirectoryListingRenderer(self._agent, max_answer_chars))
@@ -256,7 +271,7 @@ class FsApi(FacadeApi):
         :return: the relative paths of the matching files
         """
         project = self._get_project()
-        project.validate_relative_path(relative_path)
+        self._validate_directory(project, relative_path)
 
         scan_result = project.scan_directory(
             relative_path,
