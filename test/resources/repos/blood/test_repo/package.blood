@@ -1,0 +1,5 @@
+Package {
+    name: "testrepo"
+    src: "src"
+    entry: "testrepo.main"
+}

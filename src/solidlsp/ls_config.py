@@ -217,6 +217,11 @@ class LanguageServerId(Enum):
     TERRAFORM = "terraform"
     SWIFT = "swift"
     BASH = "bash"
+    BLOOD = "blood"
+    """Blood language server bundled with the Blood compiler (`blood lsp --stdio`).
+    Supports .blood files. Requires the `blood` binary on PATH.
+    See https://blood-lang.org for installation.
+    """
     CRYSTAL = "crystal"
     CUE = "cue"
     ZIG = "zig"
@@ -654,6 +659,8 @@ class LanguageServerId(Enum):
                 return FilenameMatcher(".sh", ".bash", shebang_interpreters=("bash", "sh", "zsh", "dash", "ksh"))
             case self.CRYSTAL:
                 return FilenameMatcher(".cr")
+            case self.BLOOD:
+                return FilenameMatcher(".blood")
             case self.CUE:
                 return FilenameMatcher(".cue")
             case self.YAML:
@@ -936,6 +943,10 @@ class LanguageServerId(Enum):
                 from solidlsp.language_servers.crystal_language_server import CrystalLanguageServer
 
                 return CrystalLanguageServer
+            case self.BLOOD:
+                from solidlsp.language_servers.blood_language_server import BloodLanguageServer
+
+                return BloodLanguageServer
             case self.CUE:
                 from solidlsp.language_servers.cue_language_server import CueLanguageServer
 

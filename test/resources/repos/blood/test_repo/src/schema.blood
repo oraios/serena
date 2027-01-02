@@ -1,0 +1,12 @@
+namespace testrepo.schema
+
+/// A person record shared by the greeting helpers.
+pub struct Person {
+    name: str,
+    age: u64,
+}
+
+/// Builds a default person for the greeting examples.
+pub fn default_person() -> Person {
+    Person { name: "blood", age: 1 }
+}

@@ -1,0 +1,7 @@
+namespace testrepo
+
+/// Greets the default person from the schema helpers.
+pub fn main() -> str {
+    let p = testrepo.schema.default_person()
+    p.name
+}

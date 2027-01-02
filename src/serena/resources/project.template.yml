@@ -3,7 +3,7 @@ project_name: "project_name"
 
 # list of language servers to start when using the LSP backend; choose from:
 #   ada                    al                     angular                ansible                astro
-#   bash                   bsl                    clojure                cpp                    cpp_ccls
+#   bash                   blood                  bsl                    clojure                cpp                    cpp_ccls
 #   crystal                csharp                 csharp_omnisharp       cue                    dart
 #   deno                   elixir                 elm                    erlang                 fortran
 #   fsharp                 gdscript               gleam                  go                     groovy
