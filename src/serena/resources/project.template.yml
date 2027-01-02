@@ -12,7 +12,7 @@ project_name: "project_name"
 #   lean4                  lua                    lua_emmylua            luau                   markdown
 #   matlab                 msl                    nextflow               nix                    ocaml
 #   pascal                 perl                   php                    php_devsense           php_phpactor
-#   php_phpantom           powershell             python                 python_basedpyright    python_jedi
+#   php_phpantom           pkl                    powershell             python                 python_basedpyright    python_jedi
 #   python_pyrefly         python_ty              qml                    r                      rego
 #   ruby                   ruby_solargraph        rust                   scala                  scss
 #   solidity               svelte                 swift                  systemverilog          terraform

@@ -138,6 +138,13 @@ Status of the `main` branch. Changes prior to the next official version change w
   - Fix: finding TypeScript references in Svelte projects no longer breaks import diagnostics (#2316)
   - Fix: with `ruby` (ruby-lsp), `.erb` templates were opened as plain Ruby, so HTML `class=` attributes became
     nested classes and a large template made all subsequent symbol requests hang until the tool timeout
+  - Add experimental Pkl language server support (language `pkl`), using Apple's
+    [Pkl Language Server](https://github.com/apple/pkl-lsp), which must be installed as `pkl-lsp` on PATH
+    in version 0.8.0 or newer. The language must be added to a project's `language_servers` explicitly, as
+    experimental languages are not auto-detected. The server implements neither
+    `textDocument/documentSymbol` nor `textDocument/references`, so Serena's symbol and reference tools
+    return no results for Pkl sources (logging that the server does not implement them); definition,
+    hover, diagnostics and formatting work.
 
 * CLI:
   - health-check: Remove the "find references" step, as it is not universally supported by language servers (#2253)

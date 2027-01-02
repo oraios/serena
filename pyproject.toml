@@ -392,6 +392,7 @@ markers = [
   "wolfram: language server running for Wolfram Language (requires Mathematica 13.0+ or Wolfram Engine 12.1+)",
   "graphql: language server running for GraphQL (uses graphql-language-service-cli / graphql-lsp)",
   "astro: language server running for Astro (uses @astrojs/language-server)",
+  "pkl: language server running for Pkl",
 ]
 
 [tool.codespell]
