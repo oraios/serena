@@ -70,6 +70,9 @@ Status of the `main` branch. Changes prior to the next official version change w
       synchronisation is disabled for the LSP backend
 
 * Language Servers:
+  - Add Blood language server support (via the `blood lsp --stdio` server bundled with the Blood compiler;
+    requires the `blood` toolchain on PATH). Document/workspace symbols and definitions are supported;
+    Blood is early pre-alpha and its server does not implement references or rename yet.
   - Bump the bundled Pyrefly language server to 1.5.3 from 1.2.0. Renaming a file now also rewrites relative imports
     of that file (fixed in Pyrefly v1.3.0).
   - Fix: project-wide symbol searches now remove cached symbols for deleted files, preventing

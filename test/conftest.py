@@ -349,6 +349,7 @@ is_linux = platform.system() == "Linux"
 
 _LANGUAGE_PYTEST_MARKERS: dict[LanguageServerId, list[MarkDecorator | Mark]] = {
     LanguageServerId.ADA: [pytest.mark.ada],
+    LanguageServerId.BLOOD: [pytest.mark.blood],
     LanguageServerId.CLOJURE: [pytest.mark.clojure],
     LanguageServerId.CPP: [pytest.mark.cpp],
     LanguageServerId.CPP_CCLS: [pytest.mark.cpp],
@@ -560,6 +561,11 @@ def _determine_disabled_language_servers() -> list[LanguageServerId]:
         result.append(LanguageServerId.LEAN4)
     if _sh.which("crystalline") is None:
         result.append(LanguageServerId.CRYSTAL)
+    # blood is installed (see pytest.yml) on the Ubuntu other-langs CI batch. Like gleam, a missing
+    # binary on Linux CI is NOT skipped (fails loudly on a CI setup regression); Windows/macOS CI
+    # and off-CI without the binary skip.
+    if _sh.which("blood") is None and not (is_ci and is_linux):
+        result.append(LanguageServerId.BLOOD)
     if _sh.which("julia") is None:  # LanguageServer.jl is auto-installed by the LS when julia is present
         result.append(LanguageServerId.JULIA)
     if _sh.which("nixd") is None:
